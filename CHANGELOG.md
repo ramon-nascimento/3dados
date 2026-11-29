@@ -4,6 +4,32 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Enq
 
 ## [Não lançado]
 
+## [0.10.0] — 2026-11-28
+
+Etapa 10 — Imagens nas faces.
+
+### Adicionado
+
+- `ThemeConfig.faceImages`: imagens da aplicação nas faces dos dados, por tipo de dado e por face, cada uma com `{ url, mode?, fit? }`. Em `replace` a imagem entra no lugar do número; em `background` cobre a face, com o número por cima. `fit` escolhe entre mostrar a imagem inteira (`contain`) ou preencher a área (`cover`).
+- `engine.preloadTheme(id)`: carrega as imagens de um tema antes da primeira rolagem e rejeita com `ASSET_LOAD_FAILED` (URLs em `details.urls`) se alguma não carregar.
+- Exportados: `FACE_IMAGE_MODES`, `FACE_IMAGE_FITS` e os tipos `FaceImage`, `FaceImageMode`, `FaceImageFit`, `ThemeFaceImages` e `ThemeSchemaVersion`.
+- Playground: grupo "Imagens das faces" no painel de personalização, com URL por face, figuras de exemplo geradas na página, conferência das imagens e remoção.
+- Testes: validação das imagens no tema, cache de imagens (falha, nova tentativa, tempo esgotado, capacidade), contorno das faces no atlas, `preloadTheme` no motor e, no navegador, os dois modos, imagem ausente, inválida, lenta e sem CORS, memória de GPU, o painel e quatro capturas de referência.
+
+### Alterado
+
+- **O esquema de tema passou à versão 2** (`THEME_SCHEMA_VERSION`). Temas da versão 1 continuam válidos e saem de `parseTheme` e de `serializeTheme` com `schemaVersion: 2`. O tipo `ThemeConfig` aceita `schemaVersion: 1 | 2`.
+- `ResolvedAppearance` ganhou `faceImages`, e `EngineRenderer`, o método `preload` (só afeta quem implementa um renderer próprio).
+
+### Limitações conhecidas
+
+- Um tema da versão 2 não carrega em um 3dados anterior à 0.10.0.
+- O giro da imagem na face, visto pela câmera, é arbitrário, como o dos números.
+- Imagens de outra origem precisam dos cabeçalhos CORS; sem eles, a face mostra o número.
+- Faces triangulares e em pipa cortam os cantos de uma imagem de fundo.
+- Com emissão nos números, a cor emitida clareia a figura que substitui o número.
+- As capturas de referência das imagens foram geradas com WebGL por software, só no Windows.
+
 ## [0.9.0] — 2026-11-24
 
 Etapa 9 — Otimização e validação.

@@ -75,19 +75,20 @@ O valor de cada dado é sempre conhecido **antes** de a animação começar ([AD
 
 Um tema (`ThemeConfig`) é JSON puro, validado e migrado em `customization` ([ADR 0009](adr/0009-temas-e-materiais.md)). O módulo resolve o tema em duas partes independentes:
 
-| Parte                | Função                | Quem consome                                                   |
-| -------------------- | --------------------- | -------------------------------------------------------------- |
-| `ResolvedAppearance` | `resolveAppearance()` | `renderer`: cores, textura, fonte, opacidade, chanfro, emissão |
-| `MaterialPhysics`    | `materialPhysics()`   | `physics`: escalas de atrito e quique, densidade               |
+| Parte                | Função                | Quem consome                                                                      |
+| -------------------- | --------------------- | --------------------------------------------------------------------------------- |
+| `ResolvedAppearance` | `resolveAppearance()` | `renderer`: cores, textura, fonte, opacidade, chanfro, emissão, imagens das faces |
+| `MaterialPhysics`    | `materialPhysics()`   | `physics`: escalas de atrito e quique, densidade                                  |
 
 A física não conhece temas, só recebe a resposta do material de cada dado (`SimulationDie.material`). O renderer não conhece física.
 
-No ciclo da rolagem, o tema de cada dado é resolvido **depois** de fixados os valores (passo 1) e não consome o RNG. A pré-simulação e a preparação da aparência (carregar fontes, pintar atlas) correm em paralelo. O material muda a trajetória; a reorientação por simetria e as duas verificações garantem que o valor exibido continua sendo o oficial.
+No ciclo da rolagem, o tema de cada dado é resolvido **depois** de fixados os valores (passo 1) e não consome o RNG. A pré-simulação e a preparação da aparência (carregar fontes e imagens, pintar atlas) correm em paralelo. O material muda a trajetória; a reorientação por simetria e as duas verificações garantem que o valor exibido continua sendo o oficial.
 
 Recursos do renderer:
 
 - **Atlas por aparência.** Para cada par (tipo de dado, aparência) o renderer pinta um canvas de cor (corpo, textura e números) e uma máscara dos números. A máscara alimenta a emissão (números ou corpo) e, invertida, os mapas de metalicidade e transmissão, para que os números não fiquem metálicos nem transparentes.
-- **Texturas procedurais.** Pontilhado, mármore, veios de madeira e pedra são gerados por código (ruído de valor periódico), sem arquivos de imagem. A semente vem do tipo de dado: a mesma aparência produz sempre a mesma textura.
+- **Imagens das faces.** As imagens de `ThemeConfig.faceImages` são baixadas por URL (`renderer/image-cache.ts`: com CORS, reduzidas a 512 px, cache de até 96, falha avisada uma vez) e desenhadas no mesmo canvas do atlas: no lugar de um rótulo, ou cobrindo a face, recortadas pelo contorno dela (`AtlasLayout.polygons`). Não há textura a mais na GPU. A forma da imagem que substitui um rótulo entra na máscara dos números. A preparação espera pelas imagens até 4 segundos; as que já carregaram fazem parte da chave do cache de recursos ([ADR 0014](adr/0014-imagens-nas-faces.md)).
+- **Texturas procedurais.** Pontilhado, mármore, veios de madeira e pedra são gerados por código (ruído de valor periódico), sem arquivos de imagem no pacote. A semente vem do tipo de dado: a mesma aparência produz sempre a mesma textura.
 - **Cache com contagem de referências.** Geometria (por tipo e chanfro) e material (por tipo e aparência) são compartilhados entre dados iguais. Recursos sem uso ficam em uma fila de até 24 antes de serem liberados.
 - **Iluminação.** `MeshPhysicalMaterial` com um ambiente gerado (`RoomEnvironment`, inclinado para não refletir a luz de teto nas faces de cima), luz direcional com sombra e mapeamento de tons neutro.
 

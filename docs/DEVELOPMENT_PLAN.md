@@ -1,6 +1,6 @@
 # Plano de desenvolvimento
 
-O desenvolvimento foi dividido em nove etapas, todas concluídas. **Cada etapa terminou com uma parada para aprovação**: nenhuma etapa começa automaticamente, e isso vale para qualquer trabalho novo. Uma funcionalidade só é considerada concluída depois de validada pelos critérios de aceite.
+O desenvolvimento foi dividido em nove etapas, todas concluídas, e segue em etapas novas, uma de cada vez. **Cada etapa terminou com uma parada para aprovação**: nenhuma etapa começa automaticamente, e isso vale para qualquer trabalho novo. Uma funcionalidade só é considerada concluída depois de validada pelos critérios de aceite.
 
 | Etapa | Tema                   | Estado       |
 | ----- | ---------------------- | ------------ |
@@ -13,12 +13,15 @@ O desenvolvimento foi dividido em nove etapas, todas concluídas. **Cada etapa t
 | 7     | Efeitos visuais        | ✅ Concluída |
 | 8     | API e integração       | ✅ Concluída |
 | 9     | Otimização e validação | ✅ Concluída |
+| 10    | Imagens nas faces      | ✅ Concluída |
+| 11    | Sons próprios por dado | Planejada    |
+| 12    | Som no resultado       | Planejada    |
 
 ## Como retomar o trabalho
 
 Este documento basta para continuar o projeto em uma sessão nova, sem depender de conversas anteriores.
 
-**Onde estamos.** As nove etapas estão concluídas (versão 0.9.0). Não há etapa seguinte planejada: o que vem depois depende de decisão do responsável pelo projeto. Os candidatos estão em "Decisões pendentes" e em "Pendências conhecidas"; o mais direto é rodar o benchmark em um segundo computador, para tirar o "provisório" dos limites.
+**Onde estamos.** As etapas 1 a 10 estão concluídas (versão 0.10.0). As etapas 11 e 12 estão planejadas ([Etapas 11 e 12](#etapas-11-e-12--sons-próprios-por-dado-planejadas)) e, como todas, só começam com pedido do responsável pelo projeto. Fora delas, os candidatos estão em "Decisões pendentes" e em "Pendências conhecidas".
 
 **O que ler, nesta ordem:**
 
@@ -344,12 +347,70 @@ Descobertas desta etapa:
 - **O three recupera quase tudo sozinho na restauração do contexto**, menos o mapa de ambiente, que é desenhado na GPU. Liberar os recursos na perda evita identificadores antigos presos.
 - **O painel de navegador embutido, quando oculto, limita os quadros** (já visto na Etapa 7): nele o painel de desempenho mostra "parado" e nenhuma animação medida. As medições de quadros foram feitas pelo Playwright.
 
+## Etapa 10 — Imagens nas faces ✅
+
+Imagens da aplicação nas faces dos dados, uma por face, configuradas no tema e entregues por URL. Decisões em [ADR 0014](adr/0014-imagens-nas-faces.md).
+
+Decisões do responsável pelo projeto, ao aprovar a etapa: o modo é escolhido por face (a imagem no lugar do número, ou de fundo com o número por cima); as imagens ficam no tema (`ThemeConfig`), por tipo de dado e face; a aplicação entrega somente URLs, sem upload nem armazenamento no motor.
+
+| Critério de aceite                                                         | Evidência                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tema da versão 1 continua válido; campo inválido aponta o caminho          | `tests/unit/theme.test.ts`: um tema v1 sai na versão 2 sem mais nada mudar; 13 casos de imagem inválida (URL `data:` e `javascript:`, espaço, tamanho, modo, encaixe, campo desconhecido, limites), cada um com o caminho na mensagem (`faceImages.d6.1.url: …`).                                                                                                                                                                           |
+| Os dois modos em d4, d6, d10, d20 e d100                                   | `tests/visual/face-images.spec.ts`: 4 capturas de referência com d4, d6, d8, d10, d12, d20 e d100 (figuras no lugar dos números; fundos preenchendo; fundos inteiros; vidro com emissão, misturando os dois modos). Conferidas à mão. `tests/e2e/face-images.spec.ts` lê os pixels do atlas: a imagem está no centro da face em `replace` e no canto da célula em `background`.                                                             |
+| URL quebrada, lenta ou sem CORS: a rolagem conclui com o número e um aviso | `tests/e2e/face-images.spec.ts`: resposta 404, arquivo que não é imagem e imagem de outra origem sem `Access-Control-Allow-Origin` (servidor de verdade em outra porta) deixam o número na face, com um aviso por URL em duas rolagens; a imagem que carrega aparece mesmo com as outras falhando. Uma imagem que não responde não segura a rolagem além da espera de 4 s e aparece depois, por `preloadTheme` e na rolagem seguinte.       |
+| Memória estável; nada na GPU depois de `destroy`; contexto restaurado      | `tests/e2e/face-images.spec.ts`: um tema com imagens usa no máximo uma textura a mais que o tema padrão, as contagens não mudam em 5 rolagens seguidas, e `destroy()` zera geometrias e texturas. `memory.spec.ts`, `destroy.spec.ts` e `context-loss.spec.ts` passam sem mudança: a imagem é composta no canvas do atlas, que o three reenvia sozinho. **Ressalva:** não há um teste de perda de contexto com um tema com imagens na mesa. |
+| Quadros dentro dos limites                                                 | Não medido com `bench:browser` nesta etapa: o caminho de desenho não mudou (mesma malha, mesmo material, mesmas texturas por tipo e tema). O custo novo é pintar o atlas uma vez por tipo e tema, fora dos quadros.                                                                                                                                                                                                                         |
+
+Além dos critérios:
+
+- **`engine.preloadTheme(id)`**, com testes de integração (`tests/integration/themes.test.ts`) e de navegador (URLs que falharam em `details.urls`; nova tentativa).
+- **Cache de imagens** (`src/renderer/image-cache.ts`) com testes de unidade: carregamento único, falha avisada uma vez, nova tentativa só a pedido, tempo esgotado, capacidade e limpeza.
+- **O resultado não muda com as imagens:** a mesma semente dá os mesmos valores e faces com e sem o tema (`tests/integration/themes.test.ts`).
+- **Playground:** grupo "Imagens das faces" no painel de personalização, com teste de navegador.
+- **Validação completa** em 2026-11-28: `typecheck`, `lint`, `npm test` (34 arquivos, 957 testes), `build`, `npm run test:e2e` (74 testes, com as 17 capturas de referência e o teste de 200 rolagens: geometrias 22 e texturas 35, como na Etapa 9. **Ressalva:** em duas execuções da suíte inteira, 2 testes falharam em cada uma, diferentes a cada vez (tempo esgotado, poucos quadros medidos, `ERR_NETWORK_CHANGED`); os arquivos afetados passam inteiros rodando em separado, com 3 processos, e o teste de 200 rolagens passou sozinho. É a instabilidade sob carga já registrada nas pendências) e `npm run test:consumer` (pacote 0.10.0: 102 arquivos, 1.137.879 bytes).
+
+Mudanças em relação ao plano:
+
+- **Em `replace` a chave é o texto do rótulo, não o valor.** É o que o renderer conhece, e vale igual para dados personalizados com `text` próprio. Nos dados padrão dá no mesmo.
+- **`ThemeConfig.schemaVersion` aceita `1 | 2` no tipo.** Com o tipo fixo em 2, todo código de aplicação que escreve `schemaVersion: 1` deixaria de compilar, sem necessidade.
+- **`blob:` é aceito nas URLs** (o plano o citava só como possibilidade): serve à pré-visualização de um arquivo local. `data:` segue recusado.
+- **A aparência resolvida leva as imagens de todos os tipos de dado do tema,** e não só as do tipo do dado: `resolveAppearance` não conhece o tipo. Consequência: `prepare` baixa todas as imagens do tema na primeira rolagem.
+- **Uma imagem que chega atrasada não redesenha a mesa sozinha.** Aparece na rolagem seguinte ou com `preloadTheme`, que redesenha.
+- **O servidor "sem CORS" do teste é um servidor HTTP de verdade.** Uma resposta simulada pelo Playwright ganha os cabeçalhos CORS sozinha e a imagem carregava.
+- **Sem medição de quadros** (ver a tabela).
+
+Descobertas desta etapa:
+
+- **A emissão clareia a figura.** Com `emissive.target: 'numbers'`, a figura que substitui o número recebe a cor emitida por cima da própria cor (captura `imagens-em-vidro`). É coerente com "a figura é o número", mas um tema de figuras coloridas fica melhor sem emissão.
+- **O giro da figura é visível.** Uma figura com um lado "de cima" aparece de lado ou invertida conforme a simetria sorteada. Com números isso passa despercebido; com figuras, não.
+- **`fit: 'contain'` em fundo ainda corta os cantos** em triângulos e pipas: a caixa de referência é o retângulo que envolve a face.
+- **Uma rolagem falhou uma vez no playground,** logo depois de o servidor de desenvolvimento subir, durante a conferência manual, e o erro não foi capturado. Não se repetiu em 6 tentativas com temas sendo registrados durante a rolagem, nem nos testes. Fica como pendência.
+
+## Etapas 11 e 12 — Sons próprios por dado (planejadas)
+
+Aprovadas em plano em 2026-11-28, junto com a Etapa 10; nenhuma começou. Decisões já tomadas pelo responsável pelo projeto: os sons são entregues por URL, no tema; o "som por dado" cobre trocar os sons físicos, um som no lançamento e um som no resultado.
+
+**Etapa 11 — Perfil sonoro próprio e som de lançamento (0.11.0).** Tamanho médio.
+
+- Contrato: `ThemeConfig.sounds = { impact?: { light?: string[]; heavy?: string[] }; roll?: string[]; settle?: string[]; launch?: string; gain?: number }`, com URLs. `soundProfile` continua existindo e vira a base: o que o tema não definir vem do perfil do material.
+- `src/audio/profiles.ts`: `SampleGroup` deixa de ser uma união fechada; os tamanhos dos grupos vêm de um registro.
+- `src/audio/planner.ts`: o perfil de cada dado passa a ser um perfil resolvido (grupos e ganho); `launch` por dado com tema próprio, sem repetir o mesmo som e atenuado pela quantidade. Continua puro e determinístico.
+- `src/audio/player.ts`: o banco aceita os grupos do tema (download com o áudio ligado, decodificação no desbloqueio, reserva no perfil base), com limite de duração.
+- `preloadTheme` passa a incluir os sons. Painel de áudio do playground, ADR 0015, documentação.
+- Evidência esperada: unidade do planejador (grupos do tema, determinismo, reserva) e do reprodutor com o ambiente falso de áudio; integração no motor; planejamento dentro do medido em `BENCHMARKS.md`.
+
+**Etapa 12 — Som no resultado (0.12.0).** Tamanho pequeno a médio.
+
+- Contrato, dentro de `sounds`: `result?: { [tipo]: { [valor]: url } }`, com `'*'` para qualquer valor; no d100, o total.
+- Novo tipo de som `result` no planejador, no instante em que o dado para (o valor é conhecido antes da animação). O mesmo som em vários dados quase juntos vira uma voz só; vozes de resultado não são cortadas pelo limite de vozes.
+- Evidência esperada: unidade do planejador (valor, `'*'`, d100, repetição), prioridade no reprodutor, e uma rolagem com valor forçado no navegador.
+
 ## Painéis do playground
 
 | Painel         | Etapa | Situação                                                                                                                                                                                               |
 | -------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Rolagem        | 2–4   | Pronto: tipo, quantidade e valores predeterminados por dado.                                                                                                                                           |
-| Personalização | 5     | Pronto: edição ao vivo, salvar no navegador, exportar e importar.                                                                                                                                      |
+| Personalização | 5, 10 | Pronto: edição ao vivo, salvar no navegador, exportar e importar; imagens por face, com figuras de exemplo e conferência das URLs.                                                                     |
 | Áudio          | 6     | Pronto: liga e desliga, volume, superfície, impactos de teste por perfil, sons especiais e vozes medidas.                                                                                              |
 | Efeitos        | 7     | Pronto: nível, intensidade, cor, duração, disparo por efeito, regras de exemplo e estatísticas medidas.                                                                                                |
 | Integração     | 8     | Pronto: servidor simulado com latência, repetição, ordem inversa, cancelamentos, limpeza e mensagem inválida; registro e contadores.                                                                   |
@@ -362,6 +423,8 @@ Itens observados no caminho que não pertencem a uma etapa específica ou que pr
 
 - **Sem integração contínua.** Os testes rodam só localmente. Um workflow no GitHub que rode tipos, lint e testes a cada push não está no plano e depende de decisão.
 - **Capturas visuais por sistema operacional.** Só há referências para Windows, geradas com WebGL por software. Em outro sistema, a primeira execução de `tests/visual` precisa de `--update-snapshots` e de conferência das imagens.
+- **Imagens nas faces:** o giro da figura visto pela câmera é arbitrário; a emissão nos números clareia a figura; não há teste de perda de contexto com imagens na mesa; os quadros não foram medidos de novo ([ADR 0014](adr/0014-imagens-nas-faces.md)).
+- **Uma rolagem falhou uma vez no playground** logo depois de o servidor de desenvolvimento subir (Etapa 10), sem o erro capturado e sem se repetir.
 - **Vidro e cristal na bandeja** ficam escuros sobre o feltro escuro: a transmissão mostra o que está atrás ([ADR 0009](adr/0009-temas-e-materiais.md)).
 - **Capacidade.** Abaixo de 4 unidades² por dado pequeno ou de 10 por dado grande há esperas longas e, perto de 4 por dado grande, falhas explícitas ([BENCHMARKS.md](BENCHMARKS.md#limites)). O motor não recusa o pedido de antemão: tenta, e falha depois de gastar as tentativas.
 - **Lançamento dirigido visível** em dados sem simetria com faces raras ([ADR 0008](adr/0008-recuperacao-e-lancamento-dirigido.md)).
@@ -394,6 +457,8 @@ Nenhuma decisão bloqueia o que está feito. Ficam para o responsável pelo proj
 | Recusar de antemão um pedido que não cabe na área, em vez de tentar e falhar.             |
 
 Decididas:
+
+- Imagens nas faces: modo por face, no tema, só por URL; esquema de tema na versão 2 ([ADR 0014](adr/0014-imagens-nas-faces.md)).
 
 - Desempenho: pré-simulação na thread principal, fatiada, sem Web Worker; a rolagem conclui sem contexto gráfico; física ajustável por `setPhysics`; limites provisórios medidos em um computador ([ADR 0013](adr/0013-desempenho-e-contexto-grafico.md)).
 - Multiplayer: fila por padrão com resultado à vista um tempo mínimo (`replace` como opção), `visibility` só repassada e trajetórias iguais entre clientes adiadas ([ADR 0012](adr/0012-mensagens-remotas-e-fila.md)).

@@ -254,6 +254,60 @@ describe('temas e resultados', () => {
     expect(engine.getTheme('default')).toEqual(DEFAULT_THEME);
   });
 
+  it('imagens das faces chegam ao renderer e não mudam o resultado', async () => {
+    const { engine, renderer, play } = createHarness(physics);
+    engine.registerTheme({
+      ...themeOf('plastic', 'figuras'),
+      faceImages: {
+        d6: { '1': { url: '/caveira.png' }, '6': { url: '/sol.png', mode: 'background' } },
+      },
+    });
+    const request = { dice: [{ type: 'd6', values: [1, 6], count: 2, ids: ['a', 'b'] }] };
+    const plain = summary(await play(engine.roll({ ...request, seed: 99 })));
+    const themed = summary(
+      await play(engine.roll({ dice: [{ ...request.dice[0]!, theme: 'figuras' }], seed: 99 })),
+    );
+    expect(themed).toEqual(plain);
+    expect(renderer.dice.get('a')!.appearance.faceImages).toEqual({
+      d6: {
+        '1': { url: '/caveira.png', mode: 'replace', fit: 'contain' },
+        '6': { url: '/sol.png', mode: 'background', fit: 'cover' },
+      },
+    });
+    // As imagens são pedidas em `prepare`, junto com a simulação.
+    expect(renderer.prepared.at(-1)![0]!.faceImages).toHaveProperty('d6');
+  });
+
+  it('preloadTheme carrega as imagens do tema e redesenha os dados na mesa', async () => {
+    const { engine, renderer, play, tick } = createHarness(physics);
+    engine.registerTheme({
+      ...themeOf('plastic', 'figuras'),
+      faceImages: { d6: { '1': { url: '/caveira.png' } } },
+    });
+    await play(engine.roll({ dice: [{ type: 'd6', theme: 'figuras', ids: ['a'] }] }));
+    const renders = renderer.renders;
+    await engine.preloadTheme('figuras');
+    expect(renderer.preloaded).toHaveLength(1);
+    expect(renderer.preloaded[0]![0]!.faceImages.d6).toHaveProperty('1');
+    await tick();
+    expect(renderer.renders).toBeGreaterThan(renders);
+  });
+
+  it('preloadTheme repassa ASSET_LOAD_FAILED e recusa tema não registrado', async () => {
+    const { engine, renderer } = createHarness(physics);
+    await expect(engine.preloadTheme('nada')).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    engine.registerTheme(themeOf('wood'));
+    renderer.preloadError = new DiceError('ASSET_LOAD_FAILED', 'x', {
+      details: { urls: ['/a.png'] },
+    });
+    await expect(engine.preloadTheme('wood')).rejects.toMatchObject({
+      code: 'ASSET_LOAD_FAILED',
+      details: { urls: ['/a.png'] },
+    });
+    engine.destroy();
+    await expect(engine.preloadTheme('wood')).rejects.toMatchObject({ code: 'ENGINE_DESTROYED' });
+  });
+
   it('trocar o tema com dados na mesa só redesenha: nada se move nem muda de valor', async () => {
     const { engine, renderer, play, tick } = createHarness(physics);
     engine.registerTheme(themeOf('plastic', 'mesa'));

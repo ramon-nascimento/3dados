@@ -4,7 +4,7 @@ A API é `0.x`: pode mudar entre versões menores até a 1.0. O único ponto de 
 
 Todas as funcionalidades das Etapas 1 a 9 estão implementadas. O que fica de fora do motor está em [Fora do escopo](#fora-do-escopo).
 
-## Disponível hoje (0.9.0)
+## Disponível hoje (0.10.0)
 
 Dados disponíveis: **d4, d6, d8, d10, d12, d20 e d100**, mais dados personalizados registrados pela aplicação.
 
@@ -374,7 +374,7 @@ Sem transmissão, vidro e cristal são desenhados com transparência comum. No o
 import type { ThemeConfig } from '3dados';
 
 const esperanca: ThemeConfig = {
-  schemaVersion: 1,
+  schemaVersion: 2,
   id: 'esperanca',
   name: 'Esperança',
   material: 'metal',
@@ -382,7 +382,7 @@ const esperanca: ThemeConfig = {
   roughness: 0.35,
 };
 const medo: ThemeConfig = {
-  schemaVersion: 1,
+  schemaVersion: 2,
   id: 'medo',
   name: 'Medo',
   material: 'crystal',
@@ -403,7 +403,7 @@ engine.roll({
 
 ```ts
 interface ThemeConfig {
-  schemaVersion: 1;
+  schemaVersion: 1 | 2; // `parseTheme` aceita a 1 e devolve sempre a 2
   id: string; // letras, dígitos, ".", "_" e "-"; até 64 caracteres
   name: string; // até 80 caracteres
   material: 'plastic' | 'wood' | 'stone' | 'metal' | 'glass' | 'crystal';
@@ -417,6 +417,7 @@ interface ThemeConfig {
   bevel?: number; // largura do chanfro das arestas, 0–0,12; só visual
   effects?: string[]; // efeitos que acompanham os dados do tema; ver "Efeitos"
   soundProfile?: string; // perfil sonoro; ausente usa o do material (ver Áudio)
+  faceImages?: Record<string, Record<string, FaceImage>>; // ver "Imagens nas faces"
 }
 ```
 
@@ -445,6 +446,51 @@ interface ThemeConfig {
 
 Atrito e quique multiplicam `PhysicsConfig.friction` e `restitution`; o quique fica limitado a 0,95. `MATERIAL_PRESETS` expõe os valores.
 
+#### Imagens nas faces
+
+Um tema pode trocar o número de uma face por uma imagem, ou pôr uma imagem de fundo sob o número. As imagens são da aplicação: o motor só recebe as URLs ([ADR 0014](adr/0014-imagens-nas-faces.md)).
+
+```ts
+engine.registerTheme({
+  schemaVersion: 2,
+  id: 'destino',
+  name: 'Dado do destino',
+  material: 'plastic',
+  colors: { primary: '#efe9dc', secondary: '#d9d0bd', numbers: '#24272d' },
+  faceImages: {
+    d20: {
+      '1': { url: 'https://cdn.exemplo.com/caveira.png' }, // no lugar do "1"
+      '20': { url: '/imagens/sol.webp', mode: 'background' }, // sob o "20"
+    },
+    'd100:tens': { '00': { url: '/imagens/zero.svg' } },
+  },
+});
+
+// Opcional: espera as imagens antes da primeira rolagem e confere as URLs.
+await engine.preloadTheme('destino');
+```
+
+```ts
+interface FaceImage {
+  url: string; // http(s), blob: ou relativa à página; até 2048 caracteres
+  mode?: 'replace' | 'background'; // padrão: 'replace'
+  fit?: 'contain' | 'cover'; // padrão: 'contain' em replace, 'cover' em background
+}
+```
+
+- **Primeira chave: o tipo do dado físico.** `d4`, `d6`, `d8`, `d10`, `d12`, `d20`, as partes do d100 (`d100:tens` e `d100:units`) ou o `type` de um dado registrado com `registerDie`.
+- **Segunda chave, em `replace`: o texto do rótulo** que a imagem substitui (`"20"`, `"00"`, ou o `text` de um dado personalizado). A imagem ocupa a posição, o ângulo e o tamanho do rótulo. No d4, em que cada número aparece em três faces, a imagem do `"4"` aparece nos três cantos onde o 4 é lido.
+- **Segunda chave, em `background`: o `id` da face.** A imagem cobre a face, recortada pelo contorno dela, e os rótulos são desenhados por cima. Nos dados padrão o `id` da face é o valor (`"1"` a `"20"`; `"0"` a `"9"` no d10; `"00"` a `"90"` nas dezenas), menos no d4, em que a face `"4"` é a que fica para baixo quando o resultado é 4.
+- **`fit`.** `contain` mostra a imagem inteira; `cover` preenche a área e corta o que sobra. Em `background` a área é o retângulo que envolve a face: triângulos e pipas cortam os cantos nos dois casos.
+- **Formatos:** os que o navegador abre em uma `<img>` (PNG, JPEG, WebP, SVG com tamanho próprio). A transparência é respeitada. A imagem é reduzida a 512 px de lado; mais que isso não aparece.
+- **Outra origem precisa de CORS.** A imagem é pedida com `crossOrigin = 'anonymous'`; o servidor tem de responder com `Access-Control-Allow-Origin`. A CSP da página precisa permitir a origem em `img-src`.
+- **Falha não derruba a rolagem.** Uma imagem que não carrega deixa a face com o número, e o motor avisa uma vez por URL no console (`[3dados] A imagem "…" não carregou; a face mostra o número.`). A rolagem espera pelas imagens no máximo 4 segundos; uma imagem mais lenta aparece a partir da rolagem seguinte.
+- **A chave que não existe no dado é ignorada**, sem erro: o mesmo tema serve a vários dados.
+- **Orientação.** A face sorteada fica para cima, mas o giro da imagem visto pela câmera é arbitrário, como o dos números.
+- **Com o material.** A figura em `replace` conta como número: não fica metálica nem transparente e recebe a emissão quando `emissive.target` é `numbers` (a cor emitida clareia a figura). O fundo conta como corpo.
+
+`engine.preloadTheme(id)` devolve uma promessa que resolve quando todas as imagens do tema estão carregadas, e redesenha os dados do tema que já estão na mesa. Rejeita com `DiceError` `ASSET_LOAD_FAILED`, com as URLs que falharam em `details.urls`; chamar de novo tenta outra vez. Lança `INVALID_ARGUMENT` para um tema não registrado. Sem a chamada, as imagens são carregadas na primeira rolagem que usa o tema.
+
 **Validação e versões.** `parseTheme(input)` aceita um objeto ou uma string JSON, migra versões antigas, valida e devolve uma cópia normalizada (cores em minúsculas, campos em ordem fixa). `serializeTheme(theme)` devolve o JSON correspondente, indentado com 2 espaços. `parseTheme(serializeTheme(t))` é igual a `parseTheme(t)`.
 
 Um tema inválido lança `DiceError` `INVALID_THEME`, com o campo na mensagem e `details: { path, received }`:
@@ -453,9 +499,11 @@ Um tema inválido lança `DiceError` `INVALID_THEME`, com o campo na mensagem e 
 Tema inválido: colors.primary: esperada uma cor no formato "#rrggbb".
 ```
 
-São recusados campos desconhecidos (inclusive dentro de `colors` e `emissive`), valores fora dos limites e `schemaVersion` ausente ou mais nova que `THEME_SCHEMA_VERSION`. Uma versão antiga passa pelas migrações, em ordem, até a atual.
+São recusados campos desconhecidos (inclusive dentro de `colors`, `emissive` e de cada imagem), valores fora dos limites, URLs `data:` ou de outros esquemas, e `schemaVersion` ausente ou mais nova que `THEME_SCHEMA_VERSION`. Uma versão antiga passa pelas migrações, em ordem, até a atual.
 
-Exportados: `DEFAULT_THEME`, `MATERIAL_PRESETS`, `MATERIALS`, `TEXTURES`, `THEME_SCHEMA_VERSION`, `parseTheme`, `serializeTheme` e os tipos `ThemeConfig`, `ThemeColors`, `ThemeEmissive`, `EmissiveTarget`, `MaterialKind`, `TextureKind`, `MaterialPreset`, `MaterialAppearance`, `MaterialPhysics`, `Presentation`, `QualitySetting` e `RenderQuality`.
+A versão atual do esquema é a **2**, que acrescentou `faceImages`. Um tema da versão 1 continua válido e sai de `parseTheme` na versão 2, sem nenhuma outra mudança. Um tema da versão 2 não carrega em um 3dados anterior à 0.10.0.
+
+Exportados: `DEFAULT_THEME`, `MATERIAL_PRESETS`, `MATERIALS`, `TEXTURES`, `FACE_IMAGE_MODES`, `FACE_IMAGE_FITS`, `THEME_SCHEMA_VERSION`, `parseTheme`, `serializeTheme` e os tipos `ThemeConfig`, `ThemeSchemaVersion`, `ThemeColors`, `ThemeEmissive`, `EmissiveTarget`, `FaceImage`, `FaceImageMode`, `FaceImageFit`, `ThemeFaceImages`, `MaterialKind`, `TextureKind`, `MaterialPreset`, `MaterialAppearance`, `MaterialPhysics`, `Presentation`, `QualitySetting` e `RenderQuality`.
 
 ### Áudio
 
@@ -637,7 +685,7 @@ interface RandomSource {
 ### `VERSION`
 
 ```ts
-import { VERSION } from '3dados'; // '0.9.0'
+import { VERSION } from '3dados'; // '0.10.0'
 ```
 
 ### Rolagens simultâneas

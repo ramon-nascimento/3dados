@@ -87,6 +87,14 @@ export class FakeRenderer implements EngineRenderer {
     this.prepared.push([...appearances]);
     return Promise.resolve();
   }
+  /** Aparências recebidas em `preload`, em ordem. */
+  readonly preloaded: ResolvedAppearance[][] = [];
+  /** Erro com que o próximo `preload` rejeita. */
+  preloadError: Error | undefined;
+  preload(appearances: readonly ResolvedAppearance[]): Promise<void> {
+    this.preloaded.push([...appearances]);
+    return this.preloadError === undefined ? Promise.resolve() : Promise.reject(this.preloadError);
+  }
   setDieAppearance(
     dieId: string,
     _definition: DieDefinition,

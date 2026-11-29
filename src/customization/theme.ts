@@ -1,7 +1,10 @@
 import { DiceError } from '../core/errors';
 
 /** Versão atual do esquema de tema. Temas mais antigos são migrados por `parseTheme`. */
-export const THEME_SCHEMA_VERSION = 1;
+export const THEME_SCHEMA_VERSION = 2;
+
+/** Versões de esquema aceitas na entrada. `parseTheme` devolve sempre a atual. */
+export type ThemeSchemaVersion = 1 | typeof THEME_SCHEMA_VERSION;
 
 export const MATERIALS = ['plastic', 'wood', 'stone', 'metal', 'glass', 'crystal'] as const;
 export type MaterialKind = (typeof MATERIALS)[number];
@@ -11,6 +14,40 @@ export type TextureKind = (typeof TEXTURES)[number];
 
 export const EMISSIVE_TARGETS = ['numbers', 'body'] as const;
 export type EmissiveTarget = (typeof EMISSIVE_TARGETS)[number];
+
+export const FACE_IMAGE_MODES = ['replace', 'background'] as const;
+export type FaceImageMode = (typeof FACE_IMAGE_MODES)[number];
+
+export const FACE_IMAGE_FITS = ['contain', 'cover'] as const;
+export type FaceImageFit = (typeof FACE_IMAGE_FITS)[number];
+
+/** Imagem desenhada em uma face (ou no lugar de um rótulo) de um dado. */
+export interface FaceImage {
+  /**
+   * Endereço da imagem: `http(s)`, `blob:` ou relativo à página. De outra
+   * origem, o servidor precisa enviar os cabeçalhos CORS. `data:` não é aceito.
+   */
+  url: string;
+  /**
+   * `replace` (padrão): a imagem entra no lugar do número. `background`: a
+   * imagem cobre a face e o número é desenhado por cima.
+   */
+  mode?: FaceImageMode;
+  /**
+   * `contain` mostra a imagem inteira; `cover` preenche a área e corta o que
+   * sobra. Padrão: `contain` em `replace` e `cover` em `background`.
+   */
+  fit?: FaceImageFit;
+}
+
+/**
+ * Imagens de um tema, por tipo de dado (`d6`, `d20`, `d100:tens`, ou um tipo
+ * registrado pela aplicação) e por chave. Em `replace` a chave é o texto do
+ * rótulo que a imagem substitui (`"20"`, `"00"`); em `background` é o `id` da
+ * face. Nos dados padrão os dois coincidem, menos no d4, em que cada número
+ * aparece em três faces.
+ */
+export type ThemeFaceImages = Record<string, Record<string, FaceImage>>;
 
 /** Cor no formato `#rrggbb` (minúsculas depois de `parseTheme`). */
 export type ThemeColor = string;
@@ -37,7 +74,8 @@ export interface ThemeEmissive {
  * trajetória, nunca o valor de uma rolagem.
  */
 export interface ThemeConfig {
-  schemaVersion: typeof THEME_SCHEMA_VERSION;
+  /** `parseTheme` aceita a versão 1 e devolve sempre a atual. */
+  schemaVersion: ThemeSchemaVersion;
   /** Identificador usado em `DieSpec.theme`. Letras, dígitos, `.`, `_` e `-`; até 64. */
   id: string;
   /** Nome para exibição. */
@@ -64,6 +102,11 @@ export interface ThemeConfig {
   effects?: string[];
   /** Perfil sonoro (um de `SOUND_PROFILES`); ausente usa o do material. */
   soundProfile?: string;
+  /**
+   * Imagens das faces. Uma imagem que não carrega nunca derruba a rolagem: a
+   * face mostra o número, com um aviso no console.
+   */
+  faceImages?: ThemeFaceImages;
 }
 
 /** Faixas aceitas para os campos numéricos. */
@@ -75,23 +118,41 @@ export const THEME_LIMITS = {
   bevel: { min: 0, max: 0.12 },
   effects: 16,
   tagLength: 64,
+  urlLength: 2048,
+  /** Tipos de dado com imagens em um tema. */
+  faceImageDice: 32,
+  /** Imagens por tipo de dado. */
+  faceImagesPerDie: 128,
+  faceImageKeyLength: 32,
 } as const;
 
 /** Uma migração recebe um tema da versão `n` e devolve o mesmo tema na versão `n + 1`. */
 export type ThemeMigration = (theme: Record<string, unknown>) => Record<string, unknown>;
 
 /**
- * Migrações, indexadas pela versão de origem. A versão 1 é a primeira; não há
- * migrações ainda. Uma mudança incompatível no esquema acrescenta aqui a
- * migração da versão anterior e sobe `THEME_SCHEMA_VERSION`.
+ * Migrações, indexadas pela versão de origem. Uma mudança no esquema
+ * acrescenta aqui a migração da versão anterior e sobe `THEME_SCHEMA_VERSION`.
+ *
+ * 1 → 2: a versão 2 acrescenta `faceImages`. Nada muda nos campos da versão 1;
+ * a versão sobe para que uma biblioteca antiga recuse o tema dizendo que
+ * precisa ser atualizada, em vez de apontar um campo desconhecido.
  */
-export const THEME_MIGRATIONS: Readonly<Record<number, ThemeMigration>> = {};
+export const THEME_MIGRATIONS: Readonly<Record<number, ThemeMigration>> = {
+  1: (theme) => ({ ...theme, schemaVersion: 2 }),
+};
 
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/;
 // Letras (inclusive acentuadas), dígitos, espaços, aspas, vírgulas, hífens e pontos:
 // o bastante para uma lista de famílias CSS, sem permitir outra declaração.
 const FONT_PATTERN = /^[\p{L}\p{N} ,'"._-]+$/u;
+
+/** Esquema de uma URL absoluta (`https:`, `data:`, ...). */
+const URL_SCHEME = /^([A-Za-z][A-Za-z0-9+.-]*):/;
+const URL_SCHEMES = ['http', 'https', 'blob'];
+// Espaços e caracteres de controle não fazem parte de uma URL já codificada.
+// eslint-disable-next-line no-control-regex
+const URL_FORBIDDEN = /[\s\u0000-\u001f\u007f]/;
 
 const TOP_LEVEL_KEYS = new Set([
   'schemaVersion',
@@ -108,6 +169,7 @@ const TOP_LEVEL_KEYS = new Set([
   'bevel',
   'effects',
   'soundProfile',
+  'faceImages',
 ]);
 
 function invalid(path: string, message: string, received?: unknown): DiceError {
@@ -176,6 +238,68 @@ function oneOf<T extends string>(value: unknown, path: string, options: readonly
     throw invalid(path, `esperado um destes valores: ${options.join(', ')}.`, value);
   }
   return value as T;
+}
+
+/** Endereço de um arquivo da aplicação: `http(s)`, `blob:` ou relativo. */
+function assetUrl(value: unknown, path: string): string {
+  if (typeof value !== 'string' || value.length === 0) {
+    throw invalid(path, 'esperada uma URL.', value);
+  }
+  if (value.length > THEME_LIMITS.urlLength) {
+    // Sem `received`: o valor pode ser enorme.
+    throw invalid(path, `no máximo ${THEME_LIMITS.urlLength} caracteres.`);
+  }
+  if (URL_FORBIDDEN.test(value)) {
+    throw invalid(path, 'a URL não pode ter espaços nem caracteres de controle.', value);
+  }
+  const scheme = URL_SCHEME.exec(value)?.[1]?.toLowerCase();
+  if (scheme !== undefined && !URL_SCHEMES.includes(scheme)) {
+    throw invalid(path, 'esperada uma URL http(s), blob: ou relativa.', value.slice(0, 80));
+  }
+  return value;
+}
+
+function faceImages(raw: unknown): ThemeFaceImages {
+  if (!isRecord(raw)) throw invalid('faceImages', 'esperado um objeto.', raw);
+  const dice = Object.keys(raw);
+  if (dice.length > THEME_LIMITS.faceImageDice) {
+    throw invalid('faceImages', `no máximo ${THEME_LIMITS.faceImageDice} tipos de dado.`);
+  }
+  const result: ThemeFaceImages = {};
+  for (const type of dice) {
+    const path = `faceImages.${type}`;
+    if (type === '__proto__' || type.trim().length === 0 || type.length > THEME_LIMITS.tagLength) {
+      throw invalid(path, 'tipo de dado inválido.');
+    }
+    const faces = raw[type];
+    if (!isRecord(faces)) throw invalid(path, 'esperado um objeto.', faces);
+    const keys = Object.keys(faces);
+    if (keys.length > THEME_LIMITS.faceImagesPerDie) {
+      throw invalid(path, `no máximo ${THEME_LIMITS.faceImagesPerDie} imagens.`);
+    }
+    const images: Record<string, FaceImage> = {};
+    for (const key of keys) {
+      const facePath = `${path}.${key}`;
+      if (key === '__proto__' || key.length === 0 || key.length > THEME_LIMITS.faceImageKeyLength) {
+        throw invalid(facePath, 'chave de face inválida.');
+      }
+      const image = faces[key];
+      if (!isRecord(image)) throw invalid(facePath, 'esperado um objeto.', image);
+      rejectUnknownKeys(image, new Set(['url', 'mode', 'fit']), `${facePath}.`);
+      images[key] = {
+        url: assetUrl(image.url, `${facePath}.url`),
+        ...(image.mode === undefined
+          ? {}
+          : { mode: oneOf(image.mode, `${facePath}.mode`, FACE_IMAGE_MODES) }),
+        ...(image.fit === undefined
+          ? {}
+          : { fit: oneOf(image.fit, `${facePath}.fit`, FACE_IMAGE_FITS) }),
+      };
+    }
+    // Um tipo sem imagens some: a ida e volta não guarda objetos vazios.
+    if (keys.length > 0) result[type] = images;
+  }
+  return result;
 }
 
 /**
@@ -273,6 +397,10 @@ function validateCurrent(raw: Record<string, unknown>): ThemeConfig {
   }
   if (raw.soundProfile !== undefined) {
     theme.soundProfile = text(raw.soundProfile, 'soundProfile', THEME_LIMITS.tagLength);
+  }
+  if (raw.faceImages !== undefined) {
+    const images = faceImages(raw.faceImages);
+    if (Object.keys(images).length > 0) theme.faceImages = images;
   }
   return theme;
 }

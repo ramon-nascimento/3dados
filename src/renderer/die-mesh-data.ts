@@ -39,6 +39,17 @@ export interface AtlasLayout {
   rows: number;
   /** Rótulos de cada face, na ordem das faces. */
   cells: readonly (readonly LabelDraw[])[];
+  /**
+   * Contorno de cada face dentro da sua célula, de 0 a 1, com `y` crescendo
+   * para cima. É o contorno sem o chanfro: a parte visível fica toda dentro.
+   */
+  polygons: readonly (readonly CellPoint[])[];
+}
+
+/** Um ponto em coordenadas de célula. */
+export interface CellPoint {
+  x: number;
+  y: number;
 }
 
 /** Malha de um dado como arrays puros, sem depender de three. */
@@ -303,11 +314,15 @@ export function buildDieMeshData(
     });
   });
 
+  const polygons = definition.faces.map((face, f) =>
+    faceVertices(definition, face).map((vertex) => inCell(frames[f]!, vertex)),
+  );
+
   return {
     positions: new Float32Array(positions),
     normals: new Float32Array(normals),
     uvs: new Float32Array(uvs),
     triangleFaces: new Uint16Array(triangleFaces),
-    atlas: { columns, rows, cells },
+    atlas: { columns, rows, cells, polygons },
   };
 }

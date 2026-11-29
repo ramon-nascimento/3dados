@@ -371,6 +371,51 @@ label.inline {
   gap: 4px 8px;
 }
 
+.image-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.image-fields > label {
+  min-width: 0;
+}
+
+.image-fields > .image-url {
+  grid-column: 1 / -1;
+}
+
+.image-list {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.8rem;
+}
+
+.image-list li {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.image-list img {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.image-list span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .inline-head {
   display: flex;
   align-items: center;
