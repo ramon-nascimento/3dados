@@ -53,6 +53,35 @@ describe.each(ALL_DICE)('malha do $die.type', ({ die, faces, sidesPerFace }) => 
     expect(beveled.atlas.cells).toHaveLength(faces);
   });
 
+  it('o contorno de cada face cabe na célula e contém os vértices da malha', () => {
+    expect(beveled.atlas.polygons).toHaveLength(faces);
+    for (const [index, polygon] of beveled.atlas.polygons.entries()) {
+      expect(polygon).toHaveLength(sidesPerFace);
+      for (const { x, y } of polygon) {
+        expect(x).toBeGreaterThanOrEqual(-1e-9);
+        expect(x).toBeLessThanOrEqual(1 + 1e-9);
+        expect(y).toBeGreaterThanOrEqual(-1e-9);
+        expect(y).toBeLessThanOrEqual(1 + 1e-9);
+      }
+      // Os vértices da face, com chanfro, ficam dentro do contorno (convexo).
+      const { column, row } = cellOf(index);
+      for (const { tag, corners } of triangles(beveled)) {
+        if (tag !== index) continue;
+        for (const { uv } of corners) {
+          const x = uv[0] * columns - column;
+          const y = 1 - ((1 - uv[1]) * rows - row);
+          const sides = polygon.map((a, i) => {
+            const b = polygon[(i + 1) % polygon.length]!;
+            return (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
+          });
+          expect(sides.every((side) => side > -1e-6) || sides.every((side) => side < 1e-6)).toBe(
+            true,
+          );
+        }
+      }
+    }
+  });
+
   it.each([
     ['sem chanfro', sharp],
     ['com chanfro', beveled],

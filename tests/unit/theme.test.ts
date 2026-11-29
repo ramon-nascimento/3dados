@@ -17,7 +17,7 @@ import {
 /** Tema com todos os campos preenchidos. */
 function fullTheme(material: ThemeConfig['material']): ThemeConfig {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     id: `full-${material}`,
     name: `Completo (${material})`,
     material,
@@ -31,6 +31,13 @@ function fullTheme(material: ThemeConfig['material']): ThemeConfig {
     bevel: 0.04,
     effects: ['glow', 'trail'],
     soundProfile: 'custom-profile',
+    faceImages: {
+      d6: {
+        '1': { url: 'https://cdn.exemplo.test/caveira.png' },
+        '6': { url: '/imagens/estrela.webp', mode: 'background', fit: 'contain' },
+      },
+      'd100:tens': { '00': { url: './zero.svg', mode: 'replace', fit: 'cover' } },
+    },
   };
 }
 
@@ -57,7 +64,7 @@ describe('serialização de temas', () => {
 
   it.each(MATERIALS)('ida e volta sem perda, só com os campos obrigatórios (%s)', (material) => {
     const theme: ThemeConfig = {
-      schemaVersion: 1,
+      schemaVersion: 2,
       id: `min-${material}`,
       name: 'Mínimo',
       material,
@@ -172,6 +179,74 @@ describe('rejeição de temas inválidos', () => {
     ['efeito vazio', { ...base, effects: ['glow', ''] }, /effects\[1\]: esperado um texto/],
     ['efeitos demais', { ...base, effects: Array(17).fill('x') }, /effects: no máximo 16 itens/],
     ['perfil sonoro vazio', { ...base, soundProfile: '' }, /soundProfile: esperado um texto/],
+    ['imagens que não são objeto', { ...base, faceImages: [] }, /faceImages: esperado um objeto/],
+    [
+      'imagens de um dado que não são objeto',
+      { ...base, faceImages: { d6: 'x.png' } },
+      /faceImages\.d6: esperado um objeto/,
+    ],
+    [
+      'imagem que é só a URL',
+      { ...base, faceImages: { d6: { '1': 'x.png' } } },
+      /faceImages\.d6\.1: esperado um objeto/,
+    ],
+    [
+      'imagem sem URL',
+      { ...base, faceImages: { d6: { '1': { mode: 'replace' } } } },
+      /faceImages\.d6\.1\.url: esperada uma URL/,
+    ],
+    [
+      'imagem em data:',
+      { ...base, faceImages: { d6: { '1': { url: 'data:image/png;base64,AAAA' } } } },
+      /faceImages\.d6\.1\.url: esperada uma URL http\(s\), blob: ou relativa/,
+    ],
+    [
+      'imagem em javascript:',
+      { ...base, faceImages: { d6: { '1': { url: 'JavaScript:alert(1)' } } } },
+      /faceImages\.d6\.1\.url: esperada uma URL http/,
+    ],
+    [
+      'URL com espaço',
+      { ...base, faceImages: { d6: { '1': { url: '/minha imagem.png' } } } },
+      /faceImages\.d6\.1\.url: a URL não pode ter espaços/,
+    ],
+    [
+      'URL longa demais',
+      { ...base, faceImages: { d6: { '1': { url: `/${'a'.repeat(2048)}` } } } },
+      /faceImages\.d6\.1\.url: no máximo 2048 caracteres/,
+    ],
+    [
+      'modo desconhecido',
+      { ...base, faceImages: { d6: { '1': { url: '/a.png', mode: 'overlay' } } } },
+      /faceImages\.d6\.1\.mode: esperado um destes valores: replace, background/,
+    ],
+    [
+      'encaixe desconhecido',
+      { ...base, faceImages: { d6: { '1': { url: '/a.png', fit: 'stretch' } } } },
+      /faceImages\.d6\.1\.fit: esperado um destes valores: contain, cover/,
+    ],
+    [
+      'campo desconhecido na imagem',
+      { ...base, faceImages: { d6: { '1': { url: '/a.png', alt: 'x' } } } },
+      /faceImages\.d6\.1\.alt: campo desconhecido/,
+    ],
+    [
+      'chave de face longa demais',
+      { ...base, faceImages: { d6: { ['x'.repeat(33)]: { url: '/a.png' } } } },
+      /chave de face inválida/,
+    ],
+    [
+      'imagens demais em um dado',
+      {
+        ...base,
+        faceImages: {
+          d6: Object.fromEntries(
+            Array.from({ length: 129 }, (_, i) => [`f${i}`, { url: '/a.png' }]),
+          ),
+        },
+      },
+      /faceImages\.d6: no máximo 128 imagens/,
+    ],
   ])('%s', (_, input, message) => {
     expectInvalid(input, message);
   });
@@ -244,9 +319,80 @@ describe('migração de versão', () => {
     );
   });
 
-  it('a versão atual do esquema é 1 e não tem migrações pendentes', () => {
-    expect(THEME_SCHEMA_VERSION).toBe(1);
-    expect(parseTheme(fullTheme('metal')).schemaVersion).toBe(1);
+  it('a versão atual do esquema é 2', () => {
+    expect(THEME_SCHEMA_VERSION).toBe(2);
+    expect(parseTheme(fullTheme('metal')).schemaVersion).toBe(2);
+  });
+
+  it('um tema da versão 1 continua válido e sai na versão 2, sem mais nada mudar', () => {
+    const rest = fullTheme('wood');
+    delete rest.faceImages;
+    const v1Theme: ThemeConfig = { ...rest, schemaVersion: 1 };
+    expect(parseTheme(v1Theme)).toEqual({ ...rest, schemaVersion: 2 });
+    expect(parseTheme(JSON.stringify(v1Theme))).toEqual({ ...rest, schemaVersion: 2 });
+  });
+});
+
+describe('imagens das faces', () => {
+  const base: ThemeConfig = { ...DEFAULT_THEME, id: 'imagens' };
+
+  it('aceita URLs http(s), blob: e relativas', () => {
+    const urls = [
+      'https://cdn.exemplo.test/a.png?v=2#x',
+      'HTTP://exemplo.test/a.png',
+      'blob:https://exemplo.test/0f8b0a5e-1c7d-4d0a-9a53-1f3a4b5c6d7e',
+      '/a.png',
+      './a.png',
+      '../a.png',
+      'imagens/a.png',
+      '//cdn.exemplo.test/a.png',
+    ];
+    for (const url of urls) {
+      const parsed = parseTheme({ ...base, faceImages: { d6: { '1': { url } } } });
+      expect(parsed.faceImages).toEqual({ d6: { '1': { url } } });
+    }
+  });
+
+  it('não guarda objetos vazios', () => {
+    expect(parseTheme({ ...base, faceImages: {} })).not.toHaveProperty('faceImages');
+    expect(parseTheme({ ...base, faceImages: { d6: {} } })).not.toHaveProperty('faceImages');
+    expect(
+      parseTheme({ ...base, faceImages: { d6: {}, d8: { '8': { url: '/a.png' } } } }).faceImages,
+    ).toEqual({ d8: { '8': { url: '/a.png' } } });
+  });
+
+  it('o erro de uma URL enorme não a repete em `details`', () => {
+    try {
+      parseTheme({ ...base, faceImages: { d6: { '1': { url: `/${'a'.repeat(5000)}` } } } });
+      expect.unreachable();
+    } catch (error) {
+      expect((error as DiceError).details).toEqual({ path: 'faceImages.d6.1.url' });
+    }
+  });
+
+  it('a aparência resolvida preenche o modo e o encaixe', () => {
+    expect(resolveAppearance(base).faceImages).toEqual({});
+    const resolved = resolveAppearance(
+      parseTheme({
+        ...base,
+        faceImages: {
+          d6: {
+            '1': { url: '/a.png' },
+            '2': { url: '/b.png', mode: 'background' },
+            '3': { url: '/c.png', mode: 'background', fit: 'contain' },
+            '4': { url: '/d.png', fit: 'cover' },
+          },
+        },
+      }),
+    );
+    expect(resolved.faceImages).toEqual({
+      d6: {
+        '1': { url: '/a.png', mode: 'replace', fit: 'contain' },
+        '2': { url: '/b.png', mode: 'background', fit: 'cover' },
+        '3': { url: '/c.png', mode: 'background', fit: 'contain' },
+        '4': { url: '/d.png', mode: 'replace', fit: 'cover' },
+      },
+    });
   });
 });
 

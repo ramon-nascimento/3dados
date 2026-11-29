@@ -147,8 +147,13 @@ export interface EngineRenderer {
   setListener(listener: (event: RendererEvent) => void): void;
   /** Medições do render neste instante. */
   getStats(): RenderStats;
-  /** Carrega o que as aparências precisam (fontes) antes de os dados aparecerem. */
+  /**
+   * Carrega o que as aparências precisam (fontes e imagens) antes de os dados
+   * aparecerem. Nunca rejeita: o que não carregar cai na reserva.
+   */
   prepare(appearances: readonly ResolvedAppearance[]): Promise<void>;
+  /** Carrega as imagens das aparências; rejeita com `ASSET_LOAD_FAILED` se alguma falhar. */
+  preload(appearances: readonly ResolvedAppearance[]): Promise<void>;
   addDie(dieId: DieId, definition: DieDefinition, appearance: ResolvedAppearance): void;
   setDieAppearance(dieId: DieId, definition: DieDefinition, appearance: ResolvedAppearance): void;
   removeDie(dieId: DieId): void;
@@ -583,6 +588,28 @@ export class DiceEngine {
     }
     this.defaultThemeId = id;
     this.refreshTable();
+  }
+
+  /**
+   * Carrega as imagens de um tema registrado e espera por todas, para que a
+   * primeira rolagem já as mostre. Rejeita com `DiceError` `ASSET_LOAD_FAILED`
+   * (as URLs ficam em `details.urls`) se alguma não carregar, o que serve para
+   * conferir as URLs que um usuário informou. Sem a chamada, as imagens são
+   * carregadas na primeira rolagem que usa o tema.
+   *
+   * Lança `INVALID_ARGUMENT` se o tema não existir.
+   */
+  async preloadTheme(id: string): Promise<void> {
+    if (this.destroyed) throw new DiceError('ENGINE_DESTROYED', 'O motor já foi destruído.');
+    const theme = this.themes.get(id);
+    if (!theme) {
+      throw new DiceError('INVALID_ARGUMENT', `Tema não registrado: "${id}".`, {
+        details: { id, known: [...this.themes.keys()] },
+      });
+    }
+    await this.deps.renderer.preload([resolveAppearance(theme)]);
+    // Dados do tema já na mesa ganham as imagens que acabaram de chegar.
+    if (!this.destroyed) this.refreshTable();
   }
 
   /** Cópia de um tema registrado, ou `undefined`. */

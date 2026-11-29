@@ -139,6 +139,52 @@
               <legend>Efeitos que acompanham os dados</legend>
               <div class="effect-checks" data-testid="theme-effects"></div>
             </fieldset>
+            <fieldset class="emissive" data-testid="theme-images">
+              <legend>Imagens das faces</legend>
+              <div class="image-fields">
+                <label>
+                  Dado
+                  <select data-testid="theme-image-die"></select>
+                </label>
+                <label>
+                  Face
+                  <select data-testid="theme-image-key"></select>
+                </label>
+                <label>
+                  Modo
+                  <select data-testid="theme-image-mode">
+                    <option value="replace">No lugar do número</option>
+                    <option value="background">Fundo, com o número</option>
+                  </select>
+                </label>
+                <label>
+                  Encaixe
+                  <select data-testid="theme-image-fit">
+                    <option value="">Padrão do modo</option>
+                    <option value="contain">Inteira</option>
+                    <option value="cover">Preencher</option>
+                  </select>
+                </label>
+                <label class="image-url">
+                  URL da imagem
+                  <input
+                    data-testid="theme-image-url"
+                    autocomplete="off"
+                    placeholder="https://… ou /caminho.png"
+                  />
+                </label>
+              </div>
+              <div class="buttons">
+                <button type="button" data-testid="theme-image-add">Aplicar à face</button>
+                <button type="button" data-testid="theme-image-examples">Figuras de exemplo</button>
+                <button type="button" data-testid="theme-image-check">Conferir</button>
+              </div>
+              <ul class="image-list" data-testid="theme-image-list"></ul>
+              <p class="hint">
+                De outra origem, a imagem precisa dos cabeçalhos CORS. As figuras de exemplo são
+                geradas nesta página e valem só até recarregar.
+              </p>
+            </fieldset>
             <p class="hint">
               Sem marcar, cada campo usa o padrão do material. A secundária colore o padrão da
               textura; com textura lisa, colore as arestas. O rastro acompanha o dado rolando; os

@@ -178,7 +178,7 @@ import { DiceEngine, parseTheme, serializeTheme } from '3dados';
 const engine = await DiceEngine.create(elemento, {
   // Tema padrão da mesa: vale para dados sem `theme`.
   theme: {
-    schemaVersion: 1,
+    schemaVersion: 2,
     id: 'mesa',
     name: 'Mesa',
     material: 'wood',
@@ -203,6 +203,47 @@ localStorage.setItem('tema', serializeTheme(engine.getTheme('tema-da-ana')!));
 - Registrar de novo um `id` existente redesenha os dados que estão na mesa, sem movê-los.
 - O tema nunca muda o valor. O material muda a física, e portanto a trajetória: em multiplayer, jogadores com temas diferentes veem caminhos diferentes e o mesmo resultado.
 - Fontes de tema (`font`) precisam estar carregadas na página pela aplicação. Sem isso, o motor usa a fonte incluída.
+- Temas salvos com `schemaVersion: 1` continuam válidos; `parseTheme` os devolve na versão 2.
+
+### Imagens nas faces
+
+O usuário escolhe uma imagem para cada face; a aplicação guarda o arquivo onde quiser e entrega ao motor só a URL, dentro do tema. O formato está em [API.md](API.md#imagens-nas-faces).
+
+```ts
+const tema = parseTheme({
+  schemaVersion: 2,
+  id: 'tema-da-ana',
+  name: 'Dados da Ana',
+  material: 'plastic',
+  colors: { primary: '#efe9dc', secondary: '#d9d0bd', numbers: '#24272d' },
+  faceImages: {
+    // A figura entra no lugar do "20"; o fundo fica sob o "1".
+    d20: {
+      '20': { url: 'https://cdn.exemplo.com/ana/critico.png' },
+      '1': { url: 'https://cdn.exemplo.com/ana/falha.jpg', mode: 'background' },
+    },
+  },
+});
+engine.registerTheme(tema);
+
+try {
+  // Antes de salvar o tema do usuário: confere se as imagens abrem.
+  await engine.preloadTheme(tema.id);
+} catch (error) {
+  if (isDiceError(error) && error.code === 'ASSET_LOAD_FAILED') {
+    const urls = error.details?.urls as string[];
+    avisar(`Estas imagens não puderam ser carregadas: ${urls.join(', ')}`);
+  }
+}
+```
+
+- **Hospedagem.** O motor não faz upload nem guarda arquivos. Depois de o usuário escolher o arquivo, a aplicação o envia ao próprio servidor e usa a URL resultante. Para pré-visualizar antes do envio, uma URL `blob:` (`URL.createObjectURL(arquivo)`) funciona na página que a criou.
+- **CORS.** Imagens de outra origem (um CDN, um bucket) precisam responder com `Access-Control-Allow-Origin`. Sem o cabeçalho o navegador recusa a imagem e a face mostra o número. Se a página usa CSP, inclua a origem em `img-src`.
+- **Multiplayer.** O pedido de rolagem leva só o `id` do tema; cada cliente precisa ter o tema registrado e baixa as imagens pela URL. URLs `blob:` ou relativas a outra página não servem aos outros clientes.
+- **Conteúdo.** O que o usuário envia (direitos, tamanho, moderação) é responsabilidade da aplicação. O motor só limita o que desenha: a imagem é reduzida a 512 px de lado.
+- **Figura ou fundo.** Uma figura com fundo transparente funciona melhor em `replace`. Em `background`, escolha imagens em que o número continue legível, ou ajuste `colors.numbers`.
+- **Orientação.** A figura pode aparecer de lado: o motor garante a face para cima, não o giro dela.
+- **Um dado só.** As imagens valem para o tema. Para um único dado com imagens, registre um tema para ele e peça-o em um grupo próprio: `{ type: 'd20', theme: 'destino' }`.
 - Em máquinas sem GPU (WebGL por software), `quality: 'auto'` começa no nível mais barato; nas demais, desce de nível se os quadros medidos ficarem lentos. `engine.quality` informa o nível em vigor. Ver [Desempenho e estabilidade](#desempenho-e-estabilidade).
 
 ## Elementos junto aos dados

@@ -33,7 +33,8 @@ import type { ResolvedAppearance } from '../customization/materials';
 import { DEFAULT_FONT_FAMILY, DEFAULT_FONT_WOFF2_BASE64 } from './default-font-data';
 import { buildDieMeshData, type AtlasLayout } from './die-mesh-data';
 import { AdaptiveQuality, FrameMeter, FramePacer, slowFrameThreshold } from './frame-meter';
-import { invertMask, paintAtlas } from './label-atlas';
+import { ImageCache, type ImageLoader } from './image-cache';
+import { invertMask, paintAtlas, type AtlasImage, type AtlasImages } from './label-atlas';
 import { generatePatternPixels, hexToRgb } from './patterns';
 import type {
   FrameSession,
@@ -64,6 +65,8 @@ export interface DiceRendererOptions {
   presentation: Presentation;
   /** Teto de quadros por segundo. Ausente: a taxa do monitor. */
   maxFps?: number;
+  /** Carregador das imagens das faces. Ausente: o do navegador. Para testes. */
+  imageLoader?: ImageLoader;
 }
 
 interface QualityProfile {
@@ -107,6 +110,12 @@ const TRAY_RIM_THICKNESS = 0.3;
 const TRANSMISSION_OPACITY_WEIGHT = 0.5;
 /** Inclinação do ambiente de reflexos, em radianos (ver o construtor). */
 const ENVIRONMENT_TILT = 0.7;
+/**
+ * Quanto `prepare` espera pelas imagens das faces, em milissegundos. Passando
+ * disso os dados aparecem com números; a imagem entra quando chegar, na
+ * rolagem seguinte.
+ */
+const IMAGE_PREPARE_WAIT_MS = 4000;
 /** Fontes de reserva, depois da fonte do tema. */
 const FALLBACK_FONTS = 'system-ui, "Segoe UI", Roboto, sans-serif';
 
@@ -159,6 +168,17 @@ function fontStack(font: string | undefined): string {
     : `${font}, ${bundled}, ${FALLBACK_FONTS}`;
 }
 
+/** URLs das imagens das aparências, sem repetição. */
+function imageUrls(appearances: readonly ResolvedAppearance[]): string[] {
+  const urls = new Set<string>();
+  for (const { faceImages } of appearances) {
+    for (const faces of Object.values(faceImages)) {
+      for (const { url } of Object.values(faces)) urls.add(url);
+    }
+  }
+  return [...urls];
+}
+
 /** Semente estável a partir de um texto (FNV-1a). */
 function textSeed(text: string): number {
   let h = 0x811c9dc5;
@@ -201,6 +221,7 @@ export class DiceRenderer {
   /** Recursos por tipo de dado e aparência. A ordem de inserção marca o uso mais antigo. */
   private readonly resources = new Map<string, DieResources>();
   private readonly meshes = new Map<DieId, MeshEntry>();
+  private readonly images: ImageCache;
   private readonly meter = new FrameMeter();
   private readonly pacer: FramePacer;
   /** Só existe com a qualidade `auto` em uma GPU de verdade. */
@@ -227,6 +248,7 @@ export class DiceRenderer {
     this.container = container;
     this.options = options;
     this.presentation = options.presentation;
+    this.images = new ImageCache(options.imageLoader ? { loader: options.imageLoader } : {});
 
     this.canvas = document.createElement('canvas');
     Object.assign(this.canvas.style, {
@@ -377,17 +399,42 @@ export class DiceRenderer {
   }
 
   /**
-   * Garante que as fontes das aparências estejam carregadas antes de desenhar
-   * os números. Sem isso, o atlas sairia com a fonte de reserva.
+   * Garante que as fontes e as imagens das aparências estejam carregadas antes
+   * de desenhar as faces. Sem isso, o atlas sairia com a fonte de reserva e
+   * sem as imagens. Nunca rejeita, e não espera uma imagem lenta além de
+   * {@link IMAGE_PREPARE_WAIT_MS}: a face mostra o número enquanto isso.
    */
   async prepare(appearances: readonly ResolvedAppearance[]): Promise<void> {
+    const urls = imageUrls(appearances);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const images =
+      urls.length === 0
+        ? Promise.resolve()
+        : Promise.race([
+            Promise.all(urls.map((url) => this.images.load(url))),
+            new Promise<void>((resolve) => {
+              timer = setTimeout(resolve, IMAGE_PREPARE_WAIT_MS);
+            }),
+          ]).finally(() => {
+            clearTimeout(timer);
+          });
     await loadDefaultFont();
     const families = new Set(appearances.flatMap(({ font }) => (font ? [font] : [])));
-    await Promise.all(
-      [...families].map((family) =>
+    await Promise.all([
+      images,
+      ...[...families].map((family) =>
         document.fonts.load(`700 64px ${family}`).catch(() => undefined),
       ),
-    );
+    ]);
+  }
+
+  /**
+   * Carrega as imagens das aparências e espera por todas. Rejeita com
+   * `DiceError` `ASSET_LOAD_FAILED` (com as URLs em `details.urls`) se alguma
+   * falhar. Tenta de novo as que já tinham falhado.
+   */
+  async preload(appearances: readonly ResolvedAppearance[]): Promise<void> {
+    await this.images.loadAll(imageUrls(appearances));
   }
 
   addDie(dieId: DieId, definition: DieDefinition, appearance: ResolvedAppearance): void {
@@ -501,6 +548,7 @@ export class DiceRenderer {
     for (const { mesh } of this.meshes.values()) this.scene.remove(mesh);
     this.meshes.clear();
     for (const key of [...this.resources.keys()]) this.destroyResources(key);
+    this.images.clear();
     this.floor.geometry.dispose();
     this.floor.material.dispose();
     this.feltTexture?.dispose();
@@ -662,7 +710,12 @@ export class DiceRenderer {
    * em uso.
    */
   private acquire(definition: DieDefinition, appearance: ResolvedAppearance): string {
-    const key = `${definition.type}|${JSON.stringify(appearance)}`;
+    // As imagens que já carregaram entram na chave: um atlas pintado sem uma
+    // imagem (lenta ou falha) não é reaproveitado depois que ela chega.
+    const loaded = Object.values(appearance.faceImages[definition.type] ?? {})
+      .map(({ url }) => (this.images.get(url) ? '1' : '0'))
+      .join('');
+    const key = `${definition.type}|${JSON.stringify(appearance)}|${loaded}`;
     let resources = this.resources.get(key);
     if (resources) {
       // Volta ao fim da fila: é o uso mais recente.
@@ -736,6 +789,7 @@ export class DiceRenderer {
       fontFamily: fontStack(appearance.font),
       cellSize: ATLAS_CELL_SIZE,
       seed: textSeed(definition.type),
+      images: this.atlasImages(definition, appearance),
     });
     const { anisotropy } = this;
     const texture = (canvas: HTMLCanvasElement, color: boolean) => {
@@ -786,6 +840,25 @@ export class DiceRenderer {
       material.emissiveMap = appearance.emissive.target === 'numbers' ? numbersMask() : bodyMask();
     }
     return { geometryKey, geometry, material, textures, users: 0 };
+  }
+
+  /** Imagens deste tipo de dado que já carregaram, no formato do atlas. */
+  private atlasImages(definition: DieDefinition, appearance: ResolvedAppearance): AtlasImages {
+    const replace = new Map<string, AtlasImage>();
+    const background = new Map<number, AtlasImage>();
+    for (const [key, { url, mode, fit }] of Object.entries(
+      appearance.faceImages[definition.type] ?? {},
+    )) {
+      const image = this.images.get(url);
+      if (!image) continue;
+      if (mode === 'replace') {
+        replace.set(key, { image, fit });
+        continue;
+      }
+      const index = definition.faces.findIndex((face) => face.id === key);
+      if (index >= 0) background.set(index, { image, fit });
+    }
+    return { replace, background };
   }
 
   private resize(): void {

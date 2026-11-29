@@ -71,6 +71,8 @@ export type {
 
 export {
   DEFAULT_THEME,
+  FACE_IMAGE_FITS,
+  FACE_IMAGE_MODES,
   MATERIAL_PRESETS,
   MATERIALS,
   TEXTURES,
@@ -80,6 +82,9 @@ export {
 } from './customization';
 export type {
   EmissiveTarget,
+  FaceImage,
+  FaceImageFit,
+  FaceImageMode,
   MaterialAppearance,
   MaterialKind,
   MaterialPhysics,
@@ -88,6 +93,8 @@ export type {
   ThemeColors,
   ThemeConfig,
   ThemeEmissive,
+  ThemeFaceImages,
+  ThemeSchemaVersion,
 } from './customization';
 
 export { DEFAULT_PHYSICS_CONFIG, PHYSICS_LIMITS } from './physics/config';

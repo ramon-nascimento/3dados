@@ -8,9 +8,13 @@ import {
   parseTheme,
   serializeTheme,
   type DiceEngine,
+  type FaceImage,
+  type FaceImageFit,
+  type FaceImageMode,
   type MaterialKind,
   type TextureKind,
   type ThemeConfig,
+  type ThemeFaceImages,
 } from '3dados';
 import { PLAYGROUND_PRESETS, effectLabel } from './effects-panel';
 import { EXAMPLE_THEMES, deleteStoredTheme, loadStoredThemes, saveStoredTheme } from './themes';
@@ -51,6 +55,76 @@ const NUMERIC_FIELDS = [
   { key: 'bevel', label: 'Chanfro das arestas', min: 0, max: 0.12, step: 0.005 },
 ] as const;
 type NumericKey = (typeof NUMERIC_FIELDS)[number]['key'];
+
+/**
+ * Dados físicos que aceitam imagens e as chaves de cada um. Nos dados padrão a
+ * chave serve aos dois modos: é o texto do rótulo e o `id` da face.
+ */
+const IMAGE_DICE: readonly { type: string; label: string; keys: readonly string[] }[] = [
+  { type: 'd4', label: 'd4', keys: range(1, 4) },
+  { type: 'd6', label: 'd6', keys: range(1, 6) },
+  { type: 'd8', label: 'd8', keys: range(1, 8) },
+  { type: 'd10', label: 'd10', keys: range(0, 9) },
+  { type: 'd12', label: 'd12', keys: range(1, 12) },
+  { type: 'd20', label: 'd20', keys: range(1, 20) },
+  {
+    type: 'd100:tens',
+    label: 'd100 (dezenas)',
+    keys: range(0, 9).map((digit) => `${digit}0`),
+  },
+  { type: 'd100:units', label: 'd100 (unidades)', keys: range(0, 9) },
+];
+
+function range(from: number, to: number): string[] {
+  return Array.from({ length: to - from + 1 }, (_, i) => String(from + i));
+}
+
+/**
+ * Figura de exemplo, desenhada aqui e entregue como URL `blob:`: uma estrela
+ * (para o lugar do número) ou um fundo em degradê, com a cor variando por face.
+ */
+async function exampleImage(index: number, count: number, mode: FaceImageMode): Promise<string> {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const context = canvas.getContext('2d')!;
+  const hue = Math.round((index / count) * 360);
+  if (mode === 'background') {
+    const gradient = context.createLinearGradient(0, 0, size, size);
+    gradient.addColorStop(0, `hsl(${hue} 80% 70%)`);
+    gradient.addColorStop(1, `hsl(${(hue + 60) % 360} 80% 35%)`);
+    context.fillStyle = gradient;
+    context.fillRect(0, 0, size, size);
+    context.strokeStyle = 'rgb(255 255 255 / 0.35)';
+    context.lineWidth = 10;
+    for (let radius = 30; radius < size; radius += 40) {
+      context.beginPath();
+      context.arc(size / 2, size / 2, radius, 0, Math.PI * 2);
+      context.stroke();
+    }
+  } else {
+    const points = 4 + (index % 5);
+    context.translate(size / 2, size / 2);
+    context.beginPath();
+    for (let i = 0; i < points * 2; i++) {
+      const radius = i % 2 === 0 ? size * 0.47 : size * 0.21;
+      const angle = (i * Math.PI) / points - Math.PI / 2;
+      context.lineTo(Math.cos(angle) * radius, Math.sin(angle) * radius);
+    }
+    context.closePath();
+    context.fillStyle = `hsl(${hue} 85% 45%)`;
+    context.fill();
+    context.lineWidth = 8;
+    context.strokeStyle = `hsl(${hue} 85% 20%)`;
+    context.stroke();
+  }
+  const blob = await new Promise<Blob | null>((resolve) => {
+    canvas.toBlob(resolve, 'image/png');
+  });
+  if (!blob) throw new Error('Não foi possível gerar a figura.');
+  return URL.createObjectURL(blob);
+}
 
 interface CatalogEntry {
   theme: ThemeConfig;
@@ -103,6 +177,13 @@ export function createThemePanel(engine: DiceEngine, onCatalogChange: () => void
   const json = byTestId<HTMLTextAreaElement>('theme-json');
   const importInput = byTestId<HTMLInputElement>('theme-import');
   const status = byTestId('theme-status');
+  const imageFields = byTestId('theme-images');
+  const imageDie = byTestId<HTMLSelectElement>('theme-image-die');
+  const imageKey = byTestId<HTMLSelectElement>('theme-image-key');
+  const imageMode = byTestId<HTMLSelectElement>('theme-image-mode');
+  const imageFit = byTestId<HTMLSelectElement>('theme-image-fit');
+  const imageUrl = byTestId<HTMLInputElement>('theme-image-url');
+  const imageList = byTestId<HTMLUListElement>('theme-image-list');
   const numericRows = byTestId('theme-numeric');
   const effectChecks = byTestId('theme-effects');
 
@@ -155,6 +236,56 @@ export function createThemePanel(engine: DiceEngine, onCatalogChange: () => void
     label.append(input, document.createTextNode(effectLabel(name)));
     effectChecks.append(label);
     effectInputs.set(name, input);
+  }
+
+  /** Imagens do tema em edição. */
+  let faceImages: ThemeFaceImages = {};
+
+  imageDie.append(...IMAGE_DICE.map(({ type, label }) => option(type, label)));
+  imageDie.value = 'd6';
+  function fillImageKeys(): void {
+    const keys = IMAGE_DICE.find(({ type }) => type === imageDie.value)?.keys ?? [];
+    imageKey.replaceChildren(...keys.map((key) => option(key, key)));
+  }
+  fillImageKeys();
+
+  function renderImageList(): void {
+    const rows: HTMLLIElement[] = [];
+    for (const [type, faces] of Object.entries(faceImages)) {
+      for (const [key, image] of Object.entries(faces)) {
+        const row = document.createElement('li');
+        const preview = document.createElement('img');
+        preview.src = image.url;
+        preview.alt = '';
+        const text = document.createElement('span');
+        const mode = (image.mode ?? 'replace') === 'replace' ? 'no lugar do número' : 'fundo';
+        text.textContent = `${type} · ${key} · ${mode}`;
+        text.title = image.url;
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.textContent = 'Remover';
+        remove.dataset.testid = `theme-image-remove-${type}-${key}`;
+        remove.addEventListener('click', () => {
+          const rest = { ...faceImages[type] };
+          delete rest[key];
+          faceImages = { ...faceImages, [type]: rest };
+          if (Object.keys(rest).length === 0) delete faceImages[type];
+          renderImageList();
+          apply(readForm());
+        });
+        row.append(preview, text, remove);
+        rows.push(row);
+      }
+    }
+    imageList.replaceChildren(...rows);
+  }
+
+  function imageOptions(url: string): FaceImage {
+    return {
+      url,
+      mode: imageMode.value as FaceImageMode,
+      ...(imageFit.value ? { fit: imageFit.value as FaceImageFit } : {}),
+    };
   }
 
   const catalog = new Map<string, CatalogEntry>();
@@ -222,13 +353,15 @@ export function createThemePanel(engine: DiceEngine, onCatalogChange: () => void
     for (const [name, input] of effectInputs) input.checked = effects.includes(name);
     unknownEffects = effects.filter((name) => !effectInputs.has(name));
     syncNumeric(theme);
+    faceImages = structuredClone(theme.faceImages ?? {});
+    renderImageList();
     json.value = serializeTheme(theme);
   }
 
   /** Lê o formulário. O tema ainda não foi validado. */
   function readForm(): ThemeConfig {
     const theme: ThemeConfig = {
-      schemaVersion: 1,
+      schemaVersion: 2,
       id: idInput.value.trim(),
       name: nameInput.value,
       material: material.value as MaterialKind,
@@ -253,6 +386,7 @@ export function createThemePanel(engine: DiceEngine, onCatalogChange: () => void
       ...unknownEffects,
     ];
     if (effects.length > 0) theme.effects = effects;
+    if (Object.keys(faceImages).length > 0) theme.faceImages = structuredClone(faceImages);
     return theme;
   }
 
@@ -273,6 +407,8 @@ export function createThemePanel(engine: DiceEngine, onCatalogChange: () => void
   function onFormInput(event: Event): void {
     // O JSON e o arquivo têm botões próprios; o seletor de tema, o evento `change`.
     if (event.target === json || event.target === importInput || event.target === select) return;
+    // As imagens só entram no tema pelos botões do grupo.
+    if (event.target instanceof Node && imageFields.contains(event.target)) return;
     if (event.target === material) {
       // Trocar o material mostra os padrões dele nos campos não personalizados.
       syncNumeric(readForm());
@@ -293,6 +429,58 @@ export function createThemePanel(engine: DiceEngine, onCatalogChange: () => void
     if (!entry) return;
     fillForm(entry.theme);
     setStatus(`Editando "${entry.theme.name}".`);
+  });
+
+  imageDie.addEventListener('change', fillImageKeys);
+
+  byTestId('theme-image-add').addEventListener('click', () => {
+    const url = imageUrl.value.trim();
+    if (!url) {
+      setStatus('Informe a URL da imagem.', 'bad');
+      return;
+    }
+    const previous = faceImages;
+    faceImages = {
+      ...faceImages,
+      [imageDie.value]: { ...faceImages[imageDie.value], [imageKey.value]: imageOptions(url) },
+    };
+    // Uma URL recusada pela validação não fica no tema em edição.
+    if (!apply(readForm())) faceImages = previous;
+    renderImageList();
+  });
+
+  byTestId('theme-image-examples').addEventListener('click', () => {
+    const type = imageDie.value;
+    const keys = IMAGE_DICE.find((die) => die.type === type)?.keys ?? [];
+    // Lidos agora: o formulário pode mudar enquanto as figuras são geradas.
+    const options = imageOptions('');
+    const mode = options.mode ?? 'replace';
+    void Promise.all(keys.map((_, i) => exampleImage(i, keys.length, mode)))
+      .then((urls) => {
+        faceImages = {
+          ...faceImages,
+          [type]: Object.fromEntries(keys.map((key, i) => [key, { ...options, url: urls[i]! }])),
+        };
+        renderImageList();
+        apply(readForm());
+      })
+      .catch((error: unknown) => {
+        setStatus(describeError(error), 'bad');
+      });
+  });
+
+  byTestId('theme-image-check').addEventListener('click', () => {
+    const theme = apply(readForm());
+    if (!theme) return;
+    setStatus('Carregando as imagens…');
+    engine.preloadTheme(theme.id).then(
+      () => {
+        setStatus(`Imagens de "${theme.name}" carregadas.`, 'ok');
+      },
+      (error: unknown) => {
+        setStatus(describeError(error), 'bad');
+      },
+    );
   });
 
   byTestId('theme-save').addEventListener('click', () => {

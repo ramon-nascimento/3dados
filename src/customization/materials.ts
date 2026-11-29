@@ -1,6 +1,7 @@
 import {
   THEME_SCHEMA_VERSION,
   type EmissiveTarget,
+  type FaceImage,
   type MaterialKind,
   type TextureKind,
   type ThemeColors,
@@ -164,6 +165,26 @@ export interface ResolvedAppearance extends MaterialAppearance {
   /** Família CSS; `undefined` usa a fonte incluída no pacote. */
   font: string | undefined;
   emissive: { color: string; intensity: number; target: EmissiveTarget };
+  /** Imagens das faces, por tipo de dado e chave. Vazio quando o tema não tem imagens. */
+  faceImages: Readonly<Record<string, Readonly<Record<string, Readonly<Required<FaceImage>>>>>>;
+}
+
+/** Imagens do tema com `mode` e `fit` preenchidos. */
+function resolveFaceImages(theme: ThemeConfig): ResolvedAppearance['faceImages'] {
+  const resolved: Record<string, Record<string, Required<FaceImage>>> = {};
+  for (const [type, faces] of Object.entries(theme.faceImages ?? {})) {
+    const images: Record<string, Required<FaceImage>> = {};
+    for (const [key, image] of Object.entries(faces)) {
+      const mode = image.mode ?? 'replace';
+      images[key] = {
+        url: image.url,
+        mode,
+        fit: image.fit ?? (mode === 'background' ? 'cover' : 'contain'),
+      };
+    }
+    resolved[type] = images;
+  }
+  return resolved;
 }
 
 /** Completa o tema com os padrões do material. Puro: não toca em three nem em DOM. */
@@ -184,6 +205,7 @@ export function resolveAppearance(theme: ThemeConfig): ResolvedAppearance {
       intensity: theme.emissive?.intensity ?? 0,
       target: theme.emissive?.target ?? 'numbers',
     },
+    faceImages: resolveFaceImages(theme),
   };
 }
 
