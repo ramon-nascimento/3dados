@@ -381,6 +381,22 @@ npx vitest run --project bench --silent=false tests/bench/audio-plan.test.ts
 - **Desbloqueio:** decodificar os 37 arquivos em paralelo levou cerca de 117 ms no playground (em série, cerca de 186 ms). Sons pedidos nesse intervalo são agendados quando o banco fica pronto, se ainda não estiverem mais de 40 ms atrasados.
 - Os tempos de CPU variam cerca de duas vezes entre execuções, como nas demais medições.
 
+### Sons do tema (Etapa 11)
+
+Mesma máquina, mesmo comando, 2026-11-29. Cada rolagem é planejada duas vezes: com o perfil plástico, como acima, e com um tema que define todos os grupos (impactos leves e fortes, tombos, estabilização e lançamento), o pior caso: todo som leva uma reserva e o lançamento é por dado. Os sons por rolagem e a proporção cortada pelo limite de vozes são os mesmos da Etapa 6, porque o planejador produz os mesmos eventos para um tema sem `sounds`.
+
+| Dados | Perfil: mediana | Perfil: p95 | Tema com sons: mediana | Tema com sons: p95 |
+| ----- | --------------- | ----------- | ---------------------- | ------------------ |
+| 1     | 0,11 ms         | 0,26 ms     | 0,09 ms                | 0,23 ms            |
+| 5     | 0,65 ms         | 1,04 ms     | 0,65 ms                | 0,96 ms            |
+| 10    | 1,20 ms         | 3,52 ms     | 1,21 ms                | 2,01 ms            |
+| 20    | 2,35 ms         | 3,28 ms     | 2,36 ms                | 3,65 ms            |
+| 30    | 4,16 ms         | 8,89 ms     | 4,24 ms                | 10,30 ms           |
+
+- **O custo não mudou:** as medianas com e sem sons de tema são iguais dentro da variação, e as do perfil batem com as da Etapa 6 (20 dados: 2,40 ms antes, 2,35 ms agora).
+- **Uma primeira execução saiu com a máquina ocupada** e foi descartada: medianas 1,5 vez maiores, p95 de até 66 ms e a síntese do banco, cujo código não mudou, em 622 ms. Na execução registrada acima, a síntese levou 139 ms (76 ms na Etapa 6): a máquina ainda não estava ociosa, o que reforça a variação de cerca de duas vezes entre execuções.
+- **Não medido:** o custo de decodificar os arquivos do tema no navegador. Depende dos arquivos da aplicação; acontece no desbloqueio ou quando cada arquivo chega, fora dos quadros.
+
 ## Efeitos (Etapa 7)
 
 Mesma máquina das demais medições (ver "Ambiente"), Node, 2026-11-24. Mede o custo de CPU da camada de efeitos por quadro: avançar as partículas, os anéis e os halos e escrever os buffers. Não inclui o desenho na GPU. Um `critical` disparado em todos os dados, 150 quadros de 1/60 s, depois de uma execução de aquecimento. Comando:

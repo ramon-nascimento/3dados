@@ -2,9 +2,9 @@
 
 A API é `0.x`: pode mudar entre versões menores até a 1.0. O único ponto de entrada suportado é o módulo `3dados`.
 
-Todas as funcionalidades das Etapas 1 a 9 estão implementadas. O que fica de fora do motor está em [Fora do escopo](#fora-do-escopo).
+Todas as funcionalidades das Etapas 1 a 11 estão implementadas. O que fica de fora do motor está em [Fora do escopo](#fora-do-escopo).
 
-## Disponível hoje (0.10.0)
+## Disponível hoje (0.11.0)
 
 Dados disponíveis: **d4, d6, d8, d10, d12, d20 e d100**, mais dados personalizados registrados pela aplicação.
 
@@ -374,7 +374,7 @@ Sem transmissão, vidro e cristal são desenhados com transparência comum. No o
 import type { ThemeConfig } from '3dados';
 
 const esperanca: ThemeConfig = {
-  schemaVersion: 2,
+  schemaVersion: 3,
   id: 'esperanca',
   name: 'Esperança',
   material: 'metal',
@@ -382,7 +382,7 @@ const esperanca: ThemeConfig = {
   roughness: 0.35,
 };
 const medo: ThemeConfig = {
-  schemaVersion: 2,
+  schemaVersion: 3,
   id: 'medo',
   name: 'Medo',
   material: 'crystal',
@@ -403,7 +403,7 @@ engine.roll({
 
 ```ts
 interface ThemeConfig {
-  schemaVersion: 1 | 2; // `parseTheme` aceita a 1 e devolve sempre a 2
+  schemaVersion: 1 | 2 | 3; // `parseTheme` aceita as anteriores e devolve sempre a 3
   id: string; // letras, dígitos, ".", "_" e "-"; até 64 caracteres
   name: string; // até 80 caracteres
   material: 'plastic' | 'wood' | 'stone' | 'metal' | 'glass' | 'crystal';
@@ -418,6 +418,7 @@ interface ThemeConfig {
   effects?: string[]; // efeitos que acompanham os dados do tema; ver "Efeitos"
   soundProfile?: string; // perfil sonoro; ausente usa o do material (ver Áudio)
   faceImages?: Record<string, Record<string, FaceImage>>; // ver "Imagens nas faces"
+  sounds?: ThemeSounds; // ver "Sons do tema"
 }
 ```
 
@@ -452,7 +453,7 @@ Um tema pode trocar o número de uma face por uma imagem, ou pôr uma imagem de 
 
 ```ts
 engine.registerTheme({
-  schemaVersion: 2,
+  schemaVersion: 3,
   id: 'destino',
   name: 'Dado do destino',
   material: 'plastic',
@@ -489,7 +490,53 @@ interface FaceImage {
 - **Orientação.** A face sorteada fica para cima, mas o giro da imagem visto pela câmera é arbitrário, como o dos números.
 - **Com o material.** A figura em `replace` conta como número: não fica metálica nem transparente e recebe a emissão quando `emissive.target` é `numbers` (a cor emitida clareia a figura). O fundo conta como corpo.
 
-`engine.preloadTheme(id)` devolve uma promessa que resolve quando todas as imagens do tema estão carregadas, e redesenha os dados do tema que já estão na mesa. Rejeita com `DiceError` `ASSET_LOAD_FAILED`, com as URLs que falharam em `details.urls`; chamar de novo tenta outra vez. Lança `INVALID_ARGUMENT` para um tema não registrado. Sem a chamada, as imagens são carregadas na primeira rolagem que usa o tema.
+`engine.preloadTheme(id)` devolve uma promessa que resolve quando todas as imagens e todos os sons do tema estão carregados, e redesenha os dados do tema que já estão na mesa. Rejeita com `DiceError` `ASSET_LOAD_FAILED`, com as URLs que falharam em `details.urls` (separadas em `details.images` e `details.sounds` quando algum som falha); chamar de novo tenta outra vez. Lança `INVALID_ARGUMENT` para um tema não registrado. Sem a chamada, as imagens são carregadas na primeira rolagem que usa o tema, e os sons, quando o tema é registrado (ver "Sons do tema").
+
+#### Sons do tema
+
+Um tema pode trazer sons próprios para os dados: impactos, tombos, estabilização e lançamento. Como as imagens, os sons são da aplicação e chegam por URL ([ADR 0015](adr/0015-sons-do-tema.md)).
+
+```ts
+engine.registerTheme({
+  schemaVersion: 3,
+  id: 'brasa',
+  name: 'Brasa',
+  material: 'metal',
+  colors: { primary: '#5a1a0a', secondary: '#2b0c04', numbers: '#ffd27a' },
+  sounds: {
+    impact: {
+      light: ['/sons/brasa-leve-1.mp3', '/sons/brasa-leve-2.mp3'],
+      heavy: ['/sons/brasa-forte.mp3'],
+    },
+    launch: '/sons/chama.mp3',
+    gain: 0.8,
+  },
+});
+
+// Opcional: espera os sons (e as imagens) e confere as URLs.
+await engine.preloadTheme('brasa');
+```
+
+```ts
+interface ThemeSounds {
+  impact?: { light?: string[]; heavy?: string[] }; // impactos fracos e fortes
+  roll?: string[]; // tombos: o dado rolando por uma aresta
+  settle?: string[]; // o último assentar, quando o dado para
+  launch?: string; // som de lançamento do dado
+  gain?: number; // 0–2, padrão 1; vale só para os sons do tema
+}
+```
+
+- **Cada lista tem de 1 a 4 URLs**, variações do mesmo som sorteadas a cada uso. As URLs seguem a regra das imagens: `http(s)`, `blob:` ou relativa, até 2048 caracteres, sem espaços; `data:` é recusado. Formatos: os que o navegador decodifica com Web Audio (MP3 e WAV em todos; Ogg e Opus não são confiáveis no Safari).
+- **O perfil sonoro continua sendo a base.** Cada grupo que o tema não define vem do perfil do dado (`soundProfile`, ou o do material), grupo a grupo: um tema só com `impact.heavy` troca os impactos fortes e mantém os leves, os tombos e a estabilização do perfil. Um tema sem `sounds` soa exatamente como antes.
+- **Vale em qualquer superfície.** No feltro, os contatos com a mesa que vêm do perfil viram o baque abafado; os que vêm do tema tocam o som do tema.
+- **Altura e ganho.** Os sons do tema tocam na altura original do arquivo (com a mesma variação de ±0,8 semitom dos demais) e com o ganho do tema, multiplicado pela intensidade do contato e pelas atenuações de sempre. Os do perfil mantêm a altura e o ganho do perfil.
+- **Lançamento por dado.** Cada som de lançamento toca uma vez por rolagem, mesmo que vários dados o usem, no início da animação. Vários sons de lançamento juntos são atenuados (ganho 0,6 × n^−0,5, vezes `gain`). Os dados sem lançamento próprio seguem com o chacoalhar padrão, que só deixa de tocar quando todos os dados têm o seu.
+- **Download só com o áudio ligado.** Com o áudio ligado, registrar o tema já baixa os arquivos; a decodificação acontece no desbloqueio (o primeiro gesto) ou logo que o arquivo chega, se o áudio já estiver liberado. Desligado, nada é baixado até ligar. `preloadTheme` com o áudio desligado não confere os sons; antes do primeiro gesto, confere só o download.
+- **Falha não derruba a rolagem.** Um arquivo que não baixa, não decodifica ou ainda não chegou toca o som equivalente do perfil base. O motor avisa uma vez por URL no console (`[3dados] O som "…" do tema não pôde ser baixado; usando o som do perfil base.`); `preloadTheme` tenta de novo os que falharam.
+- **Limite de duração.** Um som toca no máximo 10 segundos (com uma rampa no fim), com um aviso no console por URL. O arquivo inteiro é decodificado mesmo assim: prefira arquivos curtos.
+- **Limite de vozes e interrupções** valem para os sons do tema como para os demais: `maxVoices`, cancelar, limpar e `destroy`.
+- **Outra origem precisa de CORS** (o download é um `fetch`), e a CSP precisa permitir a origem em `connect-src`.
 
 **Validação e versões.** `parseTheme(input)` aceita um objeto ou uma string JSON, migra versões antigas, valida e devolve uma cópia normalizada (cores em minúsculas, campos em ordem fixa). `serializeTheme(theme)` devolve o JSON correspondente, indentado com 2 espaços. `parseTheme(serializeTheme(t))` é igual a `parseTheme(t)`.
 
@@ -499,11 +546,11 @@ Um tema inválido lança `DiceError` `INVALID_THEME`, com o campo na mensagem e 
 Tema inválido: colors.primary: esperada uma cor no formato "#rrggbb".
 ```
 
-São recusados campos desconhecidos (inclusive dentro de `colors`, `emissive` e de cada imagem), valores fora dos limites, URLs `data:` ou de outros esquemas, e `schemaVersion` ausente ou mais nova que `THEME_SCHEMA_VERSION`. Uma versão antiga passa pelas migrações, em ordem, até a atual.
+São recusados campos desconhecidos (inclusive dentro de `colors`, `emissive`, de cada imagem e de `sounds`), valores fora dos limites, URLs `data:` ou de outros esquemas, e `schemaVersion` ausente ou mais nova que `THEME_SCHEMA_VERSION`. Uma versão antiga passa pelas migrações, em ordem, até a atual.
 
-A versão atual do esquema é a **2**, que acrescentou `faceImages`. Um tema da versão 1 continua válido e sai de `parseTheme` na versão 2, sem nenhuma outra mudança. Um tema da versão 2 não carrega em um 3dados anterior à 0.10.0.
+A versão atual do esquema é a **3**, que acrescentou `sounds` (a 2 acrescentou `faceImages`). Temas das versões 1 e 2 continuam válidos e saem de `parseTheme` na versão 3, sem nenhuma outra mudança. Um tema da versão 3 não carrega em um 3dados anterior à 0.11.0, mesmo sem `sounds`: a biblioteca antiga recusa dizendo que precisa ser atualizada.
 
-Exportados: `DEFAULT_THEME`, `MATERIAL_PRESETS`, `MATERIALS`, `TEXTURES`, `FACE_IMAGE_MODES`, `FACE_IMAGE_FITS`, `THEME_SCHEMA_VERSION`, `parseTheme`, `serializeTheme` e os tipos `ThemeConfig`, `ThemeSchemaVersion`, `ThemeColors`, `ThemeEmissive`, `EmissiveTarget`, `FaceImage`, `FaceImageMode`, `FaceImageFit`, `ThemeFaceImages`, `MaterialKind`, `TextureKind`, `MaterialPreset`, `MaterialAppearance`, `MaterialPhysics`, `Presentation`, `QualitySetting` e `RenderQuality`.
+Exportados: `DEFAULT_THEME`, `MATERIAL_PRESETS`, `MATERIALS`, `TEXTURES`, `FACE_IMAGE_MODES`, `FACE_IMAGE_FITS`, `THEME_SCHEMA_VERSION`, `parseTheme`, `serializeTheme` e os tipos `ThemeConfig`, `ThemeSchemaVersion`, `ThemeColors`, `ThemeEmissive`, `EmissiveTarget`, `FaceImage`, `FaceImageMode`, `FaceImageFit`, `ThemeFaceImages`, `ThemeSounds`, `MaterialKind`, `TextureKind`, `MaterialPreset`, `MaterialAppearance`, `MaterialPhysics`, `Presentation`, `QualitySetting` e `RenderQuality`.
 
 ### Áudio
 
@@ -551,14 +598,14 @@ Opções inválidas lançam `DiceError` `INVALID_ARGUMENT` com o campo na mensag
 
 **O que soa em uma rolagem.** Os sons são planejados a partir da simulação gravada, antes de a animação começar, e agendados no relógio do áudio:
 
-- **Lançamento:** o chacoalhar dos dados saindo da mão, mais alto com mais dados.
+- **Lançamento:** o chacoalhar dos dados saindo da mão, mais alto com mais dados; os dados com lançamento próprio no tema tocam o dele, uma vez por som.
 - **Impactos:** cada contato registrado pela física (o mesmo de `diceCollided`). Contra a mesa, o som depende da superfície: no feltro é um baque abafado. Entre dados, depende do material.
 - **Tombos:** o dado rolando na mesa, a cada aresta que bate. São reconstruídos da trajetória, sem eventos de física.
 - **Estabilização:** um toque leve quando o dado chega quieto ao repouso.
 
 O ganho cresce com a intensidade em uma escala de 36 dB e é atenuado pela quantidade de dados em movimento e por impactos muito próximos do mesmo dado. A altura e o ganho variam um pouco a cada som. Com o limite de vozes cheio, um som novo só toca no lugar do mais fraco, e se for mais forte que ele. `intensityToGain(intensity)` é exportada.
 
-**Perfil sonoro.** Os perfis são os seis materiais (`SOUND_PROFILES`). O perfil de um dado é `ThemeConfig.soundProfile` ou, sem ele, o do material do tema. Um perfil desconhecido usa o do material, com um aviso no console por perfil.
+**Perfil sonoro.** Os perfis são os seis materiais (`SOUND_PROFILES`). O perfil de um dado é `ThemeConfig.soundProfile` ou, sem ele, o do material do tema. Um perfil desconhecido usa o do material, com um aviso no console por perfil. Os sons próprios do tema (`ThemeConfig.sounds`, ver "Sons do tema") substituem os do perfil grupo a grupo; o perfil fica como base e como reserva.
 
 **O áudio nunca muda um resultado.** O planejamento usa uma semente derivada da rolagem, não o RNG dos valores, e uma falha nele vira aviso no console, sem afetar a rolagem. Cancelar, limpar ou iniciar outra rolagem interrompe os sons agendados.
 

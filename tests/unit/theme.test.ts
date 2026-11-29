@@ -10,6 +10,7 @@ import {
   parseTheme,
   resolveAppearance,
   serializeTheme,
+  themeSoundUrls,
   type ThemeConfig,
   type ThemeMigration,
 } from '../../src/customization';
@@ -17,7 +18,7 @@ import {
 /** Tema com todos os campos preenchidos. */
 function fullTheme(material: ThemeConfig['material']): ThemeConfig {
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     id: `full-${material}`,
     name: `Completo (${material})`,
     material,
@@ -37,6 +38,13 @@ function fullTheme(material: ThemeConfig['material']): ThemeConfig {
         '6': { url: '/imagens/estrela.webp', mode: 'background', fit: 'contain' },
       },
       'd100:tens': { '00': { url: './zero.svg', mode: 'replace', fit: 'cover' } },
+    },
+    sounds: {
+      impact: { light: ['/sons/leve-1.mp3', '/sons/leve-2.mp3'], heavy: ['/sons/forte.wav'] },
+      roll: ['https://cdn.exemplo.test/tombo.mp3'],
+      settle: ['./parou.mp3'],
+      launch: 'blob:https://exemplo.test/0f8b0a5e-1c7d-4d0a-9a53-1f3a4b5c6d7e',
+      gain: 1.5,
     },
   };
 }
@@ -64,7 +72,7 @@ describe('serialização de temas', () => {
 
   it.each(MATERIALS)('ida e volta sem perda, só com os campos obrigatórios (%s)', (material) => {
     const theme: ThemeConfig = {
-      schemaVersion: 2,
+      schemaVersion: 3,
       id: `min-${material}`,
       name: 'Mínimo',
       material,
@@ -319,17 +327,25 @@ describe('migração de versão', () => {
     );
   });
 
-  it('a versão atual do esquema é 2', () => {
-    expect(THEME_SCHEMA_VERSION).toBe(2);
-    expect(parseTheme(fullTheme('metal')).schemaVersion).toBe(2);
+  it('a versão atual do esquema é 3', () => {
+    expect(THEME_SCHEMA_VERSION).toBe(3);
+    expect(parseTheme(fullTheme('metal')).schemaVersion).toBe(3);
   });
 
-  it('um tema da versão 1 continua válido e sai na versão 2, sem mais nada mudar', () => {
+  it('um tema da versão 1 continua válido e sai na versão 3, sem mais nada mudar', () => {
     const rest = fullTheme('wood');
     delete rest.faceImages;
+    delete rest.sounds;
     const v1Theme: ThemeConfig = { ...rest, schemaVersion: 1 };
-    expect(parseTheme(v1Theme)).toEqual({ ...rest, schemaVersion: 2 });
-    expect(parseTheme(JSON.stringify(v1Theme))).toEqual({ ...rest, schemaVersion: 2 });
+    expect(parseTheme(v1Theme)).toEqual({ ...rest, schemaVersion: 3 });
+    expect(parseTheme(JSON.stringify(v1Theme))).toEqual({ ...rest, schemaVersion: 3 });
+  });
+
+  it('um tema da versão 2 (com imagens) continua válido e sai na versão 3', () => {
+    const rest = fullTheme('glass');
+    delete rest.sounds;
+    const v2Theme: ThemeConfig = { ...rest, schemaVersion: 2 };
+    expect(parseTheme(v2Theme)).toEqual({ ...rest, schemaVersion: 3 });
   });
 });
 
@@ -446,6 +462,110 @@ describe('materiais', () => {
     expect(materialPhysics(theme)).toEqual(MATERIAL_PRESETS.metal.physics);
     expect(materialPhysics({ ...theme, colors: DEFAULT_THEME.colors, roughness: 1 })).toEqual(
       MATERIAL_PRESETS.metal.physics,
+    );
+  });
+});
+
+describe('sons do tema', () => {
+  const base: ThemeConfig = { ...DEFAULT_THEME, id: 'sons' };
+
+  it('aceita cada grupo sozinho, e a ida e volta não perde nada', () => {
+    const cases: NonNullable<ThemeConfig['sounds']>[] = [
+      { impact: { light: ['/a.mp3'] } },
+      { impact: { heavy: ['/a.mp3', '/b.mp3', '/c.mp3', '/d.mp3'] } },
+      { roll: ['https://exemplo.test/a.wav'] },
+      { settle: ['blob:https://exemplo.test/x'] },
+      { launch: '../a.mp3' },
+      { gain: 0 },
+      { gain: 2 },
+    ];
+    for (const sounds of cases) {
+      const parsed = parseTheme({ ...base, sounds });
+      expect(parsed.sounds).toEqual(sounds);
+      expect(parseTheme(serializeTheme(parsed))).toEqual(parsed);
+    }
+  });
+
+  it('não guarda objetos vazios e devolve uma cópia das listas', () => {
+    expect(parseTheme({ ...base, sounds: {} })).not.toHaveProperty('sounds');
+    expect(parseTheme({ ...base, sounds: { impact: {} } })).not.toHaveProperty('sounds');
+    const light = ['/a.mp3'];
+    const parsed = parseTheme({ ...base, sounds: { impact: { light } } });
+    expect(parsed.sounds!.impact!.light).not.toBe(light);
+  });
+
+  it('themeSoundUrls lista as URLs sem repetição', () => {
+    expect(themeSoundUrls(base)).toEqual([]);
+    expect(
+      themeSoundUrls({
+        sounds: { impact: { light: ['/a', '/b'], heavy: ['/a'] }, roll: ['/c'], launch: '/b' },
+      }),
+    ).toEqual(['/a', '/b', '/c']);
+  });
+
+  it.each([
+    [
+      'sons que não são objeto',
+      { sounds: ['/a.mp3'] },
+      /^Tema inválido: sounds: esperado um objeto/,
+    ],
+    ['campo desconhecido', { sounds: { result: {} } }, /sounds\.result: campo desconhecido/],
+    [
+      'impacto que não é objeto',
+      { sounds: { impact: ['/a'] } },
+      /sounds\.impact: esperado um objeto/,
+    ],
+    [
+      'campo desconhecido no impacto',
+      { sounds: { impact: { medium: ['/a'] } } },
+      /sounds\.impact\.medium: campo desconhecido/,
+    ],
+    [
+      'grupo que não é lista',
+      { sounds: { roll: '/a.mp3' } },
+      /sounds\.roll: esperada uma lista de URLs/,
+    ],
+    [
+      'lista vazia',
+      { sounds: { settle: [] } },
+      /sounds\.settle: esperada uma lista com 1 a 4 URLs/,
+    ],
+    [
+      'variações demais',
+      { sounds: { impact: { light: ['/1', '/2', '/3', '/4', '/5'] } } },
+      /sounds\.impact\.light: esperada uma lista com 1 a 4 URLs/,
+    ],
+    [
+      'URL data:',
+      { sounds: { impact: { heavy: ['/a.mp3', 'data:audio/wav;base64,AAAA'] } } },
+      /sounds\.impact\.heavy\[1\]: esperada uma URL http\(s\), blob: ou relativa/,
+    ],
+    [
+      'URL com espaço',
+      { sounds: { roll: ['/meu som.mp3'] } },
+      /sounds\.roll\[0\]: a URL não pode ter espaços/,
+    ],
+    ['URL que não é texto', { sounds: { settle: [42] } }, /sounds\.settle\[0\]: esperada uma URL/],
+    ['lançamento em lista', { sounds: { launch: ['/a.mp3'] } }, /sounds\.launch: esperada uma URL/],
+    [
+      'lançamento javascript:',
+      { sounds: { launch: 'javascript:alert(1)' } },
+      /sounds\.launch: esperada uma URL http\(s\), blob: ou relativa/,
+    ],
+    [
+      'ganho acima do limite',
+      { sounds: { gain: 3 } },
+      /sounds\.gain: esperado um número entre 0 e 2/,
+    ],
+    ['ganho negativo', { sounds: { gain: -0.1 } }, /sounds\.gain: esperado um número entre 0 e 2/],
+    ['ganho em texto', { sounds: { gain: '1' } }, /sounds\.gain: esperado um número/],
+  ])('%s aponta o caminho do campo', (_name, patch, message) => {
+    expectInvalid({ ...base, ...patch }, message);
+  });
+
+  it('uma biblioteca na versão 2 recusaria o tema com sons pedindo atualização', () => {
+    expect(() => migrateTheme({ ...base, schemaVersion: 3 }, { 1: (t) => t }, 2)).toThrow(
+      /versão 3 é mais nova que a suportada por esta biblioteca \(2\)\. Atualize o 3dados/,
     );
   });
 });

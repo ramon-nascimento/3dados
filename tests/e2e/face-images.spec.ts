@@ -335,7 +335,7 @@ test.describe('imagens nas faces', () => {
     await page.getByTestId('theme-image-add').click();
     await expect(page.getByTestId('theme-image-list').locator('li')).toHaveCount(1);
     const json = JSON.parse(await page.getByTestId('theme-json').inputValue()) as ThemeConfig;
-    expect(json.schemaVersion).toBe(2);
+    expect(json.schemaVersion).toBe(3);
     expect(json.faceImages).toEqual({
       d6: { '6': { url: '/test-images/blue.svg', mode: 'background' } },
     });

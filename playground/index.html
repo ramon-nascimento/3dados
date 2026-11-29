@@ -185,6 +185,52 @@
                 geradas nesta página e valem só até recarregar.
               </p>
             </fieldset>
+            <fieldset class="emissive" data-testid="theme-sounds">
+              <legend>Sons do tema</legend>
+              <div class="sound-fields">
+                <label>
+                  Impacto leve
+                  <input data-testid="theme-sound-impact-light" autocomplete="off" />
+                </label>
+                <label>
+                  Impacto forte
+                  <input data-testid="theme-sound-impact-heavy" autocomplete="off" />
+                </label>
+                <label>
+                  Tombo
+                  <input data-testid="theme-sound-roll" autocomplete="off" />
+                </label>
+                <label>
+                  Estabilização
+                  <input data-testid="theme-sound-settle" autocomplete="off" />
+                </label>
+                <label>
+                  Lançamento
+                  <input data-testid="theme-sound-launch" autocomplete="off" />
+                </label>
+                <label>
+                  Ganho
+                  <input
+                    data-testid="theme-sound-gain"
+                    type="number"
+                    min="0"
+                    max="2"
+                    step="0.1"
+                    placeholder="1"
+                  />
+                </label>
+              </div>
+              <div class="buttons">
+                <button type="button" data-testid="theme-sounds-apply">Aplicar sons</button>
+                <button type="button" data-testid="theme-sounds-examples">Sons de exemplo</button>
+                <button type="button" data-testid="theme-sounds-listen">Ouvir</button>
+                <button type="button" data-testid="theme-sounds-check">Conferir</button>
+              </div>
+              <p class="hint">
+                Até 4 URLs por campo, separadas por espaço (o lançamento aceita uma). Campo vazio
+                usa o som do perfil. Os de exemplo são amostras do pacote, em /sounds/.
+              </p>
+            </fieldset>
             <p class="hint">
               Sem marcar, cada campo usa o padrão do material. A secundária colore o padrão da
               textura; com textura lisa, colore as arestas. O rastro acompanha o dado rolando; os

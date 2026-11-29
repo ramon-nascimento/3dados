@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { SAMPLE_GROUPS, SAMPLE_GROUP_SIZES, sampleFileName } from '../../src/audio';
+import { BUILTIN_SAMPLE_GROUPS, BUILTIN_SAMPLE_GROUP_SIZES, sampleFileName } from '../../src/audio';
 
 const root = join(import.meta.dirname, '../..');
 const credits = readFileSync(join(root, 'assets/CREDITS.md'), 'utf8');
@@ -29,9 +29,9 @@ describe('assets/CREDITS.md', () => {
   });
 
   it('os sons creditados são exatamente os que o motor carrega, todos CC0', () => {
-    const expected = SAMPLE_GROUPS.flatMap((group) =>
+    const expected = BUILTIN_SAMPLE_GROUPS.flatMap((group) =>
       Array.from(
-        { length: SAMPLE_GROUP_SIZES[group] },
+        { length: BUILTIN_SAMPLE_GROUP_SIZES[group] },
         (_, v) => `assets/sounds/${sampleFileName(group, v)}`,
       ),
     );

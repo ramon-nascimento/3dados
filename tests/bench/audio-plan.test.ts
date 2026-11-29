@@ -1,5 +1,11 @@
 import { describe, it } from 'vitest';
-import { DiceAudio, planRollSounds, synthesize, SAMPLE_GROUPS } from '../../src/audio';
+import {
+  BUILTIN_SAMPLE_GROUPS,
+  DiceAudio,
+  planRollSounds,
+  resolveSoundProfile,
+  synthesize,
+} from '../../src/audio';
 import { STANDARD_DICE } from '../../src/core/dice/standard';
 import { createPhysicsSimulator } from '../../src/physics/simulator';
 import { createFakeEnvironment } from '../unit/helpers/fake-audio';
@@ -10,6 +16,14 @@ import { createFakeEnvironment } from '../unit/helpers/fake-audio';
 const RUNS = Number(process.env.BENCH_RUNS ?? 100);
 const COUNTS = (process.env.BENCH_COUNTS ?? '1,5,10,20,30').split(',').map(Number);
 const TYPES = ['d6', 'd20', 'd8', 'd12', 'd10', 'd4'];
+// Tema com todos os grupos próprios (Etapa 11): o pior caso, em que todo som
+// leva uma reserva e o lançamento é por dado.
+const THEME_PROFILE = resolveSoundProfile('plastic', {
+  impact: { light: ['/l1', '/l2', '/l3', '/l4'], heavy: ['/h1', '/h2'] },
+  roll: ['/r1', '/r2'],
+  settle: ['/s1'],
+  launch: '/lancamento',
+});
 
 function percentile(sorted: number[], p: number): number {
   return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))] ?? Number.NaN;
@@ -23,6 +37,7 @@ describe('custo do áudio', () => {
       definition: STANDARD_DICE.find((die) => die.type === TYPES[i % TYPES.length])!,
     }));
     const times: number[] = [];
+    const themedTimes: number[] = [];
     const sounds: number[] = [];
     const voiceLimited: number[] = [];
     for (let seed = 1; seed <= RUNS; seed++) {
@@ -34,12 +49,21 @@ describe('custo do áudio', () => {
       const start = performance.now();
       const events = planRollSounds({
         recording,
-        dice: dice.map((die) => ({ ...die, profile: 'plastic' as const })),
+        dice: dice.map((die) => ({ ...die, profile: resolveSoundProfile('plastic') })),
         surface: 'wood',
         seed,
       });
       times.push(performance.now() - start);
       sounds.push(events.length);
+
+      const themedStart = performance.now();
+      planRollSounds({
+        recording,
+        dice: dice.map((die) => ({ ...die, profile: THEME_PROFILE })),
+        surface: 'wood',
+        seed,
+      });
+      themedTimes.push(performance.now() - themedStart);
 
       // Quantos sons o limite padrão (16 vozes) descarta ou interrompe.
       const env = createFakeEnvironment();
@@ -51,10 +75,11 @@ describe('custo do áudio', () => {
       voiceLimited.push((stats.dropped + stats.stolen) / Math.max(1, events.length));
     }
     times.sort((a, b) => a - b);
+    themedTimes.sort((a, b) => a - b);
     sounds.sort((a, b) => a - b);
     const mean = (values: number[]) => values.reduce((a, b) => a + b, 0) / values.length;
     console.info(
-      `[áudio] ${count} dados, ${RUNS} rolagens: planejamento mediana ${percentile(times, 0.5).toFixed(2)} ms, p95 ${percentile(times, 0.95).toFixed(2)} ms, máx ${times.at(-1)!.toFixed(2)} ms; sons por rolagem mediana ${percentile(sounds, 0.5)}, máx ${sounds.at(-1)}; afetados pelo limite de vozes ${(100 * mean(voiceLimited)).toFixed(1)}%`,
+      `[áudio] ${count} dados, ${RUNS} rolagens: planejamento mediana ${percentile(times, 0.5).toFixed(2)} ms, p95 ${percentile(times, 0.95).toFixed(2)} ms, máx ${times.at(-1)!.toFixed(2)} ms; sons por rolagem mediana ${percentile(sounds, 0.5)}, máx ${sounds.at(-1)}; afetados pelo limite de vozes ${(100 * mean(voiceLimited)).toFixed(1)}%; com sons de tema: mediana ${percentile(themedTimes, 0.5).toFixed(2)} ms, p95 ${percentile(themedTimes, 0.95).toFixed(2)} ms`,
     );
   });
 
@@ -62,7 +87,8 @@ describe('custo do áudio', () => {
     const times: number[] = [];
     for (let run = 0; run < 20; run++) {
       const start = performance.now();
-      for (const group of SAMPLE_GROUPS) for (let v = 0; v < 3; v++) synthesize(group, v, 48_000);
+      for (const group of BUILTIN_SAMPLE_GROUPS)
+        for (let v = 0; v < 3; v++) synthesize(group, v, 48_000);
       times.push(performance.now() - start);
     }
     times.sort((a, b) => a - b);

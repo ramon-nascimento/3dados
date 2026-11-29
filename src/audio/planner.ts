@@ -15,10 +15,12 @@ import {
   semitonesToRate,
 } from './gain';
 import {
-  PROFILE_VOICING,
-  SAMPLE_GROUP_SIZES,
+  resolveSoundProfile,
+  sampleGroupSize,
+  type ResolvedSoundProfile,
   type SampleGroup,
   type SoundProfile,
+  type SoundVoice,
   type Surface,
 } from './profiles';
 import { findRollingContacts } from './rolling';
@@ -37,14 +39,33 @@ export interface SoundEvent {
   gain: number;
   /** Velocidade de reprodução (altura). */
   rate: number;
-  /** Dado que produziu o som (ausente no lançamento). */
+  /**
+   * Dado que produziu o som. Ausente no chacoalhar padrão do lançamento; no
+   * lançamento próprio de um tema, o primeiro dado com aquele som.
+   */
   dieId?: DieId;
+  /**
+   * Reserva de um som de tema: o que tocar, do perfil base, se o arquivo do
+   * tema não estiver carregado (falhou, não decodificou ou ainda não chegou).
+   * Ausente nos sons do perfil base e no lançamento próprio quando o
+   * chacoalhar padrão também toca.
+   */
+  fallback?: SoundFallback;
+}
+
+/** Som do perfil base que substitui um som de tema que não carregou. */
+export interface SoundFallback {
+  group: SampleGroup;
+  variant: number;
+  gain: number;
+  rate: number;
 }
 
 export interface RollSoundDie {
   dieId: DieId;
   definition: DieDefinition;
-  profile: SoundProfile;
+  /** Perfil resolvido: o perfil base com os grupos do tema (`resolveSoundProfile`). */
+  profile: ResolvedSoundProfile;
 }
 
 export interface RollSoundInput {
@@ -74,6 +95,11 @@ export const MIN_EVENT_GAIN = dbToGain(-48);
 /** Variação aleatória de altura e de ganho, para que repetições não soem idênticas. */
 const PITCH_JITTER_SEMITONES = 0.8;
 const GAIN_JITTER_DB = 1.5;
+/**
+ * Ganho do lançamento próprio de um tema, antes da atenuação pela quantidade
+ * de sons de lançamento da rolagem (n^−0,5) e do ganho do tema.
+ */
+export const THEME_LAUNCH_GAIN = 0.6;
 
 interface Candidate {
   step: number;
@@ -89,22 +115,61 @@ function jitter(rng: RandomSource, amplitude: number): number {
 }
 
 function variantOf(rng: RandomSource, group: SampleGroup): number {
-  return randomInt(rng, SAMPLE_GROUP_SIZES[group]);
+  return randomInt(rng, sampleGroupSize(group));
 }
 
-/** Grupo de amostras e ajuste de altura de um contato. */
-function voicingFor(
-  profile: SoundProfile,
+/** Voz do perfil base para um contato, sem os grupos do tema. */
+function baseVoiceFor(
+  profile: ResolvedSoundProfile,
   surface: Surface,
   candidate: Candidate,
-): { group: SampleGroup; rate: number } {
-  const voicing = PROFILE_VOICING[profile];
+): SoundVoice {
   // No feltro, o contato com a mesa é um baque abafado; a altura vem do material.
-  if (candidate.againstSurface && surface === 'felt') {
-    return { group: 'felt', rate: voicing.feltRate };
-  }
+  if (candidate.againstSurface && surface === 'felt') return profile.felt;
   const heavy = candidate.kind === 'impact' && candidate.intensity >= HEAVY_INTENSITY;
-  return { group: `${voicing.samples}-${heavy ? 'heavy' : 'light'}`, rate: voicing.rate };
+  const base = resolveSoundProfile(profile.base);
+  return heavy ? base.impactHeavy : base.impactLight;
+}
+
+/**
+ * Voz de um contato: o grupo do tema para aquele tipo de som, se houver (em
+ * qualquer superfície); senão, a do perfil base, que no feltro é o baque
+ * abafado.
+ */
+function voicingFor(
+  profile: ResolvedSoundProfile,
+  surface: Surface,
+  candidate: Candidate,
+): SoundVoice {
+  const heavy = candidate.kind === 'impact' && candidate.intensity >= HEAVY_INTENSITY;
+  const voice =
+    candidate.kind === 'roll'
+      ? profile.roll
+      : candidate.kind === 'settle'
+        ? profile.settle
+        : heavy
+          ? profile.impactHeavy
+          : profile.impactLight;
+  if (voice.custom) return voice;
+  if (candidate.againstSurface && surface === 'felt') return profile.felt;
+  return voice;
+}
+
+/** Reserva de um som de tema: a voz do perfil base, na variação equivalente. */
+function fallbackFor(
+  base: SoundVoice,
+  variant: number,
+  common: number,
+  gainJitter: number,
+  pitch: number,
+): SoundFallback {
+  const size = sampleGroupSize(base.group);
+  return {
+    group: base.group,
+    variant: size > 0 ? variant % size : 0,
+    gain: common * base.gain * gainJitter,
+    rate: base.rate * pitch,
+  };
 }
 
 /**
@@ -112,12 +177,13 @@ function voicingFor(
  * áudio) e por aplicações que queiram o som de um dado sem rolá-lo.
  */
 export function impactSound(
-  profile: SoundProfile,
+  profile: SoundProfile | ResolvedSoundProfile,
   surface: Surface,
   intensity: number,
   against: 'surface' | 'die',
   rng: RandomSource,
 ): Omit<SoundEvent, 'timeMs'> {
+  const resolved = typeof profile === 'string' ? resolveSoundProfile(profile) : profile;
   const candidate: Candidate = {
     step: 0,
     kind: 'impact',
@@ -125,13 +191,27 @@ export function impactSound(
     againstSurface: against === 'surface',
     intensity,
   };
-  const { group, rate } = voicingFor(profile, surface, candidate);
+  const voice = voicingFor(resolved, surface, candidate);
+  const variant = variantOf(rng, voice.group);
+  const pitch = semitonesToRate(jitter(rng, PITCH_JITTER_SEMITONES));
+  const common = intensityToGain(intensity);
   return {
     kind: 'impact',
-    group,
-    variant: variantOf(rng, group),
-    gain: intensityToGain(intensity) * PROFILE_VOICING[profile].gain,
-    rate: rate * semitonesToRate(jitter(rng, PITCH_JITTER_SEMITONES)),
+    group: voice.group,
+    variant,
+    gain: common * voice.gain,
+    rate: voice.rate * pitch,
+    ...(voice.custom
+      ? {
+          fallback: fallbackFor(
+            baseVoiceFor(resolved, surface, candidate),
+            variant,
+            common,
+            1,
+            pitch,
+          ),
+        }
+      : {}),
   };
 }
 
@@ -152,15 +232,50 @@ export function planRollSounds(input: RollSoundInput): SoundEvent[] {
   const events: SoundEvent[] = [];
 
   // Lançamento: o chacoalhar dos dados saindo da mão, mais alto com mais dados.
+  // Os dados com lançamento próprio do tema não entram no chacoalhar; se
+  // todos têm, ele não toca.
+  const shaking = dice.filter((die) => die.profile.launch === undefined).length;
+  const shake = shaking > 0 || dice.length === 0;
   const launch: SampleGroup = 'launch';
-  events.push({
-    timeMs: 0,
-    kind: 'launch',
-    group: launch,
-    variant: variantOf(rng, launch),
-    gain: Math.min(0.6, 0.25 + 0.03 * dice.length),
-    rate: semitonesToRate(jitter(rng, PITCH_JITTER_SEMITONES)),
-  });
+  const shakeGain = (count: number) => Math.min(0.6, 0.25 + 0.03 * count);
+  if (shake) {
+    events.push({
+      timeMs: 0,
+      kind: 'launch',
+      group: launch,
+      variant: variantOf(rng, launch),
+      gain: shakeGain(shaking),
+      rate: semitonesToRate(jitter(rng, PITCH_JITTER_SEMITONES)),
+    });
+  }
+  // Lançamento próprio: uma vez por som distinto, nunca repetido entre dados
+  // da mesma rolagem, e mais baixo quanto mais sons de lançamento tocam juntos.
+  const themeLaunches = new Map<SampleGroup, { voice: SoundVoice; dieId: DieId; count: number }>();
+  for (const die of dice) {
+    const voice = die.profile.launch;
+    if (!voice) continue;
+    const known = themeLaunches.get(voice.group);
+    if (known) known.count++;
+    else themeLaunches.set(voice.group, { voice, dieId: die.dieId, count: 1 });
+  }
+  const launchCount = themeLaunches.size + (shake ? 1 : 0);
+  for (const { voice, dieId, count } of themeLaunches.values()) {
+    const variant = variantOf(rng, voice.group);
+    const pitch = semitonesToRate(jitter(rng, PITCH_JITTER_SEMITONES));
+    events.push({
+      timeMs: 0,
+      kind: 'launch',
+      group: voice.group,
+      variant,
+      gain: THEME_LAUNCH_GAIN * launchCount ** -0.5 * voice.gain,
+      rate: voice.rate * pitch,
+      dieId,
+      // Com o chacoalhar tocando, um lançamento próprio que falhe só fica mudo.
+      ...(shake
+        ? {}
+        : { fallback: { group: launch, variant: 0, gain: shakeGain(count), rate: pitch } }),
+    });
+  }
 
   const candidates: Candidate[] = [];
   const surfaceSteps = dice.map(() => [] as number[]);
@@ -223,24 +338,39 @@ export function planRollSounds(input: RollSoundInput): SoundEvent[] {
     const moving = settledSteps.filter((settled) => settled > candidate.step).length;
     const kindGain =
       candidate.kind === 'roll' ? ROLL_GAIN : candidate.kind === 'settle' ? SETTLE_GAIN : 1;
-    const gain =
+    const voice = voicingFor(die.profile, surface, candidate);
+    // A ordem das multiplicações é a mesma de antes dos sons de tema: um tema
+    // sem `sounds` produz exatamente os mesmos ganhos.
+    const common =
       intensityToGain(candidate.intensity) *
       crowdAttenuation(moving) *
       repeatAttenuation(sinceLast) *
-      kindGain *
-      PROFILE_VOICING[die.profile].gain *
-      dbToGain(jitter(rng, GAIN_JITTER_DB));
+      kindGain;
+    const gainJitter = dbToGain(jitter(rng, GAIN_JITTER_DB));
+    const gain = common * voice.gain * gainJitter;
     if (gain < MIN_EVENT_GAIN) continue;
 
-    const { group, rate } = voicingFor(die.profile, surface, candidate);
+    const variant = variantOf(rng, voice.group);
+    const pitch = semitonesToRate(jitter(rng, PITCH_JITTER_SEMITONES));
     events.push({
       timeMs,
       kind: candidate.kind,
-      group,
-      variant: variantOf(rng, group),
+      group: voice.group,
+      variant,
       gain,
-      rate: rate * semitonesToRate(jitter(rng, PITCH_JITTER_SEMITONES)),
+      rate: voice.rate * pitch,
       dieId: die.dieId,
+      ...(voice.custom
+        ? {
+            fallback: fallbackFor(
+              baseVoiceFor(die.profile, surface, candidate),
+              variant,
+              common,
+              gainJitter,
+              pitch,
+            ),
+          }
+        : {}),
     });
     lastSoundMs[candidate.dieIndex] = timeMs;
     if (candidate.otherIndex !== undefined) lastSoundMs[candidate.otherIndex] = timeMs;

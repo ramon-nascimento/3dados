@@ -1,10 +1,10 @@
 import { DiceError } from '../core/errors';
 
 /** Versão atual do esquema de tema. Temas mais antigos são migrados por `parseTheme`. */
-export const THEME_SCHEMA_VERSION = 2;
+export const THEME_SCHEMA_VERSION = 3;
 
 /** Versões de esquema aceitas na entrada. `parseTheme` devolve sempre a atual. */
-export type ThemeSchemaVersion = 1 | typeof THEME_SCHEMA_VERSION;
+export type ThemeSchemaVersion = 1 | 2 | typeof THEME_SCHEMA_VERSION;
 
 export const MATERIALS = ['plastic', 'wood', 'stone', 'metal', 'glass', 'crystal'] as const;
 export type MaterialKind = (typeof MATERIALS)[number];
@@ -48,6 +48,29 @@ export interface FaceImage {
  * aparece em três faces.
  */
 export type ThemeFaceImages = Record<string, Record<string, FaceImage>>;
+
+/**
+ * Sons próprios de um tema, entregues pela aplicação como URLs (`http(s)`,
+ * `blob:` ou relativas; `data:` não é aceito). Cada grupo é uma lista de 1 a 4
+ * variações, sorteadas a cada uso. O que o tema não definir vem do perfil
+ * sonoro (`soundProfile` ou o do material), grupo a grupo. Os sons do tema
+ * valem em qualquer superfície, inclusive no feltro.
+ */
+export interface ThemeSounds {
+  /** Impactos: `light` para os fracos, `heavy` para os fortes. */
+  impact?: { light?: string[]; heavy?: string[] };
+  /** Tombos: o dado rolando por uma aresta. */
+  roll?: string[];
+  /** O último assentar do dado, quando ele para. */
+  settle?: string[];
+  /**
+   * Som de lançamento do dado. Toca uma vez por som distinto na rolagem; com
+   * todos os dados com som próprio, substitui o chacoalhar padrão.
+   */
+  launch?: string;
+  /** Ganho dos sons do tema, de 0 a 2. Padrão: 1. Não muda os sons do perfil base. */
+  gain?: number;
+}
 
 /** Cor no formato `#rrggbb` (minúsculas depois de `parseTheme`). */
 export type ThemeColor = string;
@@ -107,6 +130,11 @@ export interface ThemeConfig {
    * face mostra o número, com um aviso no console.
    */
   faceImages?: ThemeFaceImages;
+  /**
+   * Sons próprios. Um som que não carrega nunca derruba a rolagem: toca o do
+   * perfil base, com um aviso no console.
+   */
+  sounds?: ThemeSounds;
 }
 
 /** Faixas aceitas para os campos numéricos. */
@@ -124,6 +152,9 @@ export const THEME_LIMITS = {
   /** Imagens por tipo de dado. */
   faceImagesPerDie: 128,
   faceImageKeyLength: 32,
+  /** Variações por grupo de sons. */
+  soundVariants: 4,
+  soundGain: { min: 0, max: 2 },
 } as const;
 
 /** Uma migração recebe um tema da versão `n` e devolve o mesmo tema na versão `n + 1`. */
@@ -136,9 +167,12 @@ export type ThemeMigration = (theme: Record<string, unknown>) => Record<string, 
  * 1 → 2: a versão 2 acrescenta `faceImages`. Nada muda nos campos da versão 1;
  * a versão sobe para que uma biblioteca antiga recuse o tema dizendo que
  * precisa ser atualizada, em vez de apontar um campo desconhecido.
+ *
+ * 2 → 3: a versão 3 acrescenta `sounds`, pelo mesmo motivo.
  */
 export const THEME_MIGRATIONS: Readonly<Record<number, ThemeMigration>> = {
   1: (theme) => ({ ...theme, schemaVersion: 2 }),
+  2: (theme) => ({ ...theme, schemaVersion: 3 }),
 };
 
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -170,6 +204,7 @@ const TOP_LEVEL_KEYS = new Set([
   'effects',
   'soundProfile',
   'faceImages',
+  'sounds',
 ]);
 
 function invalid(path: string, message: string, received?: unknown): DiceError {
@@ -302,6 +337,60 @@ function faceImages(raw: unknown): ThemeFaceImages {
   return result;
 }
 
+/** Lista de 1 a `soundVariants` URLs. */
+function soundList(value: unknown, path: string): string[] {
+  const max = THEME_LIMITS.soundVariants;
+  if (!Array.isArray(value)) throw invalid(path, 'esperada uma lista de URLs.', value);
+  if (value.length === 0 || value.length > max) {
+    throw invalid(path, `esperada uma lista com 1 a ${max} URLs.`);
+  }
+  return value.map((url, i) => assetUrl(url, `${path}[${i}]`));
+}
+
+function sounds(raw: unknown): ThemeSounds {
+  if (!isRecord(raw)) throw invalid('sounds', 'esperado um objeto.', raw);
+  rejectUnknownKeys(raw, new Set(['impact', 'roll', 'settle', 'launch', 'gain']), 'sounds.');
+  const result: ThemeSounds = {};
+  if (raw.impact !== undefined) {
+    if (!isRecord(raw.impact)) throw invalid('sounds.impact', 'esperado um objeto.', raw.impact);
+    rejectUnknownKeys(raw.impact, new Set(['light', 'heavy']), 'sounds.impact.');
+    const impact: NonNullable<ThemeSounds['impact']> = {};
+    if (raw.impact.light !== undefined) {
+      impact.light = soundList(raw.impact.light, 'sounds.impact.light');
+    }
+    if (raw.impact.heavy !== undefined) {
+      impact.heavy = soundList(raw.impact.heavy, 'sounds.impact.heavy');
+    }
+    // Um objeto vazio some: a ida e volta não guarda objetos vazios.
+    if (Object.keys(impact).length > 0) result.impact = impact;
+  }
+  if (raw.roll !== undefined) result.roll = soundList(raw.roll, 'sounds.roll');
+  if (raw.settle !== undefined) result.settle = soundList(raw.settle, 'sounds.settle');
+  if (raw.launch !== undefined) result.launch = assetUrl(raw.launch, 'sounds.launch');
+  if (raw.gain !== undefined) {
+    const { min, max } = THEME_LIMITS.soundGain;
+    result.gain = number(raw.gain, 'sounds.gain', min, max);
+  }
+  return result;
+}
+
+/**
+ * URLs dos sons de um tema, sem repetição, na ordem em que aparecem. Vazia
+ * para um tema sem `sounds`.
+ */
+export function themeSoundUrls(theme: Pick<ThemeConfig, 'sounds'>): string[] {
+  const s = theme.sounds;
+  if (!s) return [];
+  const urls = [
+    ...(s.impact?.light ?? []),
+    ...(s.impact?.heavy ?? []),
+    ...(s.roll ?? []),
+    ...(s.settle ?? []),
+    ...(s.launch === undefined ? [] : [s.launch]),
+  ];
+  return [...new Set(urls)];
+}
+
 /**
  * Leva um tema de qualquer versão suportada até a atual, aplicando as
  * migrações em ordem. Exportada para teste da cadeia de migração.
@@ -401,6 +490,10 @@ function validateCurrent(raw: Record<string, unknown>): ThemeConfig {
   if (raw.faceImages !== undefined) {
     const images = faceImages(raw.faceImages);
     if (Object.keys(images).length > 0) theme.faceImages = images;
+  }
+  if (raw.sounds !== undefined) {
+    const parsed = sounds(raw.sounds);
+    if (Object.keys(parsed).length > 0) theme.sounds = parsed;
   }
   return theme;
 }

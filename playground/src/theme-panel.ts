@@ -15,9 +15,44 @@ import {
   type TextureKind,
   type ThemeConfig,
   type ThemeFaceImages,
+  type ThemeSounds,
 } from '3dados';
 import { PLAYGROUND_PRESETS, effectLabel } from './effects-panel';
 import { EXAMPLE_THEMES, deleteStoredTheme, loadStoredThemes, saveStoredTheme } from './themes';
+
+/**
+ * Sons de exemplo: amostras do próprio pacote, servidas em /sounds/ pelo
+ * playground, trocadas de papel para que a diferença se ouça.
+ */
+const EXAMPLE_SOUNDS: ThemeSounds = {
+  impact: {
+    light: ['/sounds/glass-light-1.wav', '/sounds/glass-light-2.wav'],
+    heavy: ['/sounds/metal-heavy-1.wav', '/sounds/metal-heavy-2.wav'],
+  },
+  roll: ['/sounds/stone-light-1.wav'],
+  settle: ['/sounds/thud.wav'],
+  launch: '/sounds/bell.wav',
+};
+
+/** Campos de som do formulário, na ordem do tema. */
+const SOUND_FIELDS = ['impact-light', 'impact-heavy', 'roll', 'settle', 'launch'] as const;
+type SoundField = (typeof SOUND_FIELDS)[number];
+
+function soundUrls(sounds: ThemeSounds | undefined, field: SoundField): string[] {
+  if (!sounds) return [];
+  switch (field) {
+    case 'impact-light':
+      return sounds.impact?.light ?? [];
+    case 'impact-heavy':
+      return sounds.impact?.heavy ?? [];
+    case 'roll':
+      return sounds.roll ?? [];
+    case 'settle':
+      return sounds.settle ?? [];
+    case 'launch':
+      return sounds.launch === undefined ? [] : [sounds.launch];
+  }
+}
 
 /** Efeitos oferecidos para os temas: os internos e os presets do playground. */
 const THEME_EFFECTS: readonly string[] = [...EFFECTS, ...PLAYGROUND_PRESETS.map((p) => p.name)];
@@ -184,6 +219,11 @@ export function createThemePanel(engine: DiceEngine, onCatalogChange: () => void
   const imageFit = byTestId<HTMLSelectElement>('theme-image-fit');
   const imageUrl = byTestId<HTMLInputElement>('theme-image-url');
   const imageList = byTestId<HTMLUListElement>('theme-image-list');
+  const soundFields = byTestId('theme-sounds');
+  const soundInputs = new Map(
+    SOUND_FIELDS.map((field) => [field, byTestId<HTMLInputElement>(`theme-sound-${field}`)]),
+  );
+  const soundGain = byTestId<HTMLInputElement>('theme-sound-gain');
   const numericRows = byTestId('theme-numeric');
   const effectChecks = byTestId('theme-effects');
 
@@ -240,6 +280,36 @@ export function createThemePanel(engine: DiceEngine, onCatalogChange: () => void
 
   /** Imagens do tema em edição. */
   let faceImages: ThemeFaceImages = {};
+  /** Sons do tema em edição. */
+  let sounds: ThemeSounds | undefined;
+
+  function fillSoundFields(): void {
+    for (const [field, input] of soundInputs) input.value = soundUrls(sounds, field).join(' ');
+    soundGain.value = sounds?.gain === undefined ? '' : String(sounds.gain);
+  }
+
+  /** Lê os campos de som. Não valida: `parseTheme` aponta o campo com problema. */
+  function readSoundFields(): ThemeSounds | undefined {
+    const list = (field: SoundField) =>
+      soundInputs.get(field)!.value.trim().split(/\s+/).filter(Boolean);
+    const read: ThemeSounds = {};
+    const light = list('impact-light');
+    const heavy = list('impact-heavy');
+    if (light.length > 0 || heavy.length > 0) {
+      read.impact = {
+        ...(light.length > 0 ? { light } : {}),
+        ...(heavy.length > 0 ? { heavy } : {}),
+      };
+    }
+    const roll = list('roll');
+    if (roll.length > 0) read.roll = roll;
+    const settle = list('settle');
+    if (settle.length > 0) read.settle = settle;
+    const launch = soundInputs.get('launch')!.value.trim();
+    if (launch) read.launch = launch;
+    if (soundGain.value.trim() !== '') read.gain = Number(soundGain.value);
+    return Object.keys(read).length > 0 ? read : undefined;
+  }
 
   imageDie.append(...IMAGE_DICE.map(({ type, label }) => option(type, label)));
   imageDie.value = 'd6';
@@ -355,13 +425,15 @@ export function createThemePanel(engine: DiceEngine, onCatalogChange: () => void
     syncNumeric(theme);
     faceImages = structuredClone(theme.faceImages ?? {});
     renderImageList();
+    sounds = theme.sounds === undefined ? undefined : structuredClone(theme.sounds);
+    fillSoundFields();
     json.value = serializeTheme(theme);
   }
 
   /** Lê o formulário. O tema ainda não foi validado. */
   function readForm(): ThemeConfig {
     const theme: ThemeConfig = {
-      schemaVersion: 2,
+      schemaVersion: 3,
       id: idInput.value.trim(),
       name: nameInput.value,
       material: material.value as MaterialKind,
@@ -387,6 +459,7 @@ export function createThemePanel(engine: DiceEngine, onCatalogChange: () => void
     ];
     if (effects.length > 0) theme.effects = effects;
     if (Object.keys(faceImages).length > 0) theme.faceImages = structuredClone(faceImages);
+    if (sounds) theme.sounds = structuredClone(sounds);
     return theme;
   }
 
@@ -409,6 +482,8 @@ export function createThemePanel(engine: DiceEngine, onCatalogChange: () => void
     if (event.target === json || event.target === importInput || event.target === select) return;
     // As imagens só entram no tema pelos botões do grupo.
     if (event.target instanceof Node && imageFields.contains(event.target)) return;
+    // Os sons também.
+    if (event.target instanceof Node && soundFields.contains(event.target)) return;
     if (event.target === material) {
       // Trocar o material mostra os padrões dele nos campos não personalizados.
       syncNumeric(readForm());
@@ -476,6 +551,56 @@ export function createThemePanel(engine: DiceEngine, onCatalogChange: () => void
     engine.preloadTheme(theme.id).then(
       () => {
         setStatus(`Imagens de "${theme.name}" carregadas.`, 'ok');
+      },
+      (error: unknown) => {
+        setStatus(describeError(error), 'bad');
+      },
+    );
+  });
+
+  byTestId('theme-sounds-apply').addEventListener('click', () => {
+    const previous = sounds;
+    sounds = readSoundFields();
+    // Sons recusados pela validação não ficam no tema em edição.
+    if (!apply(readForm())) sounds = previous;
+  });
+
+  byTestId('theme-sounds-examples').addEventListener('click', () => {
+    sounds = structuredClone(EXAMPLE_SOUNDS);
+    fillSoundFields();
+    apply(readForm());
+  });
+
+  // Toca cada URL dos campos, em sequência, como som especial: é um gesto,
+  // então também libera o áudio.
+  byTestId('theme-sounds-listen').addEventListener('click', () => {
+    const urls = SOUND_FIELDS.flatMap((field) => soundUrls(readSoundFields(), field));
+    if (urls.length === 0) {
+      setStatus('Informe ao menos uma URL de som.', 'bad');
+      return;
+    }
+    void engine.audio.unlock().then(async (running) => {
+      if (!running) {
+        setStatus('O áudio está desligado ou indisponível (painel de áudio).', 'bad');
+        return;
+      }
+      try {
+        await Promise.all(urls.map((url, i) => engine.audio.registerSound(`tema-${i}`, url)));
+        urls.forEach((_, i) => engine.audio.play(`tema-${i}`, { delayMs: i * 450 }));
+        setStatus(`Tocando ${urls.length} som(ns) do tema.`, 'ok');
+      } catch (error) {
+        setStatus(describeError(error), 'bad');
+      }
+    });
+  });
+
+  byTestId('theme-sounds-check').addEventListener('click', () => {
+    const theme = apply(readForm());
+    if (!theme) return;
+    setStatus('Carregando os sons e as imagens…');
+    engine.preloadTheme(theme.id).then(
+      () => {
+        setStatus(`Sons e imagens de "${theme.name}" carregados.`, 'ok');
       },
       (error: unknown) => {
         setStatus(describeError(error), 'bad');

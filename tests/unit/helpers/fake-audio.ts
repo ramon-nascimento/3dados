@@ -70,16 +70,22 @@ export class FakeSource extends FakeNode {
   readonly playbackRate = new FakeParam(1);
   startTime: number | undefined;
   stopTime: number | undefined;
+  /** Duração pedida em `start` (trecho do buffer, em segundos do buffer). */
+  durationLimit: number | undefined;
+  offset = 0;
   onended: (() => void) | null = null;
-  start(time = 0) {
+  start(time = 0, offset = 0, duration?: number) {
     this.startTime = time;
+    this.offset = offset;
+    this.durationLimit = duration;
   }
   stop(time = 0) {
     this.stopTime = time;
   }
   /** Fim real: o menor entre a parada pedida e o fim natural do som. */
   get endTime(): number {
-    const natural = this.startTime! + this.buffer!.duration / this.playbackRate.value;
+    const played = Math.min(this.buffer!.duration, this.durationLimit ?? Infinity);
+    const natural = this.startTime! + played / this.playbackRate.value;
     return this.stopTime === undefined ? natural : Math.min(natural, this.stopTime);
   }
 }
@@ -112,11 +118,13 @@ export class FakeAudioContext {
   createBuffer(_channels: number, length: number, sampleRate: number) {
     return new FakeBuffer(length, sampleRate);
   }
+  /** Duração dos arquivos marcados como longos (`FakeEnvironment.long`). */
+  longDuration = 60;
   decodeAudioData(data: ArrayBuffer) {
-    if (new Uint8Array(data)[0] === 0xff) return Promise.reject(new Error('arquivo inválido'));
-    return Promise.resolve(
-      new FakeBuffer(Math.round(this.decodedDuration * this.sampleRate), this.sampleRate),
-    );
+    const first = new Uint8Array(data)[0];
+    if (first === 0xff) return Promise.reject(new Error('arquivo inválido'));
+    const duration = first === 0xfe ? this.longDuration : this.decodedDuration;
+    return Promise.resolve(new FakeBuffer(Math.round(duration * this.sampleRate), this.sampleRate));
   }
   resume() {
     if (this.allowResume && this.state !== 'closed') this.state = 'running';
@@ -162,6 +170,10 @@ export interface FakeEnvironment extends AudioEnvironment {
   gesture(): void;
   /** URLs que falham ao baixar. */
   failing: Set<string>;
+  /** URLs que baixam, mas não decodificam. */
+  corrupt: Set<string>;
+  /** URLs de arquivos longos (`FakeAudioContext.longDuration`). */
+  long: Set<string>;
 }
 
 export function createFakeEnvironment(
@@ -174,6 +186,8 @@ export function createFakeEnvironment(
     listeners: 0,
     userActivation: false,
     failing: new Set(),
+    corrupt: new Set(),
+    long: new Set(),
     createContext() {
       if (options.webAudio === false) return undefined;
       const context = new FakeAudioContext();
@@ -195,7 +209,8 @@ export function createFakeEnvironment(
     fetch(url) {
       env.fetched.push(url);
       if (env.failing.has(url)) return Promise.reject(new Error('404'));
-      return Promise.resolve(new Uint8Array([1, 2, 3, 4]).buffer);
+      const first = env.corrupt.has(url) ? 0xff : env.long.has(url) ? 0xfe : 1;
+      return Promise.resolve(new Uint8Array([first, 2, 3, 4]).buffer);
     },
     gesture() {
       const previous = env.userActivation;

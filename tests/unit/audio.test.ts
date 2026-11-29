@@ -3,14 +3,16 @@ import {
   DYNAMIC_RANGE_DB,
   DiceAudio,
   MIN_AUDIBLE_INTENSITY,
-  SAMPLE_GROUPS,
-  SAMPLE_GROUP_SIZES,
+  BUILTIN_SAMPLE_GROUPS,
+  BUILTIN_SAMPLE_GROUP_SIZES,
   crowdAttenuation,
   dbToGain,
   findRollingContacts,
   intensityToGain,
   parseAudioOptions,
   planRollSounds,
+  resolveSoundProfile,
+  sampleGroupSize,
   repeatAttenuation,
   sampleFileName,
   synthDuration,
@@ -231,9 +233,9 @@ describe('banco de sons', () => {
     env.failing.add('/sons/bell.wav');
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const { player } = audio({ baseUrl: '/sons' }, env);
-    const files = SAMPLE_GROUPS.flatMap((group) =>
+    const files = BUILTIN_SAMPLE_GROUPS.flatMap((group) =>
       Array.from(
-        { length: SAMPLE_GROUP_SIZES[group] },
+        { length: BUILTIN_SAMPLE_GROUP_SIZES[group] },
         (_, v) => `/sons/${sampleFileName(group, v)}`,
       ),
     );
@@ -248,8 +250,8 @@ describe('banco de sons', () => {
   });
 
   it('são 37 arquivos com os nomes do script de conversão', () => {
-    const files = SAMPLE_GROUPS.flatMap((group) =>
-      Array.from({ length: SAMPLE_GROUP_SIZES[group] }, (_, v) => sampleFileName(group, v)),
+    const files = BUILTIN_SAMPLE_GROUPS.flatMap((group) =>
+      Array.from({ length: BUILTIN_SAMPLE_GROUP_SIZES[group] }, (_, v) => sampleFileName(group, v)),
     );
     expect(files).toHaveLength(37);
     expect(files).toContain('plastic-light-1.wav');
@@ -365,16 +367,19 @@ describe('limite de vozes', () => {
 });
 
 describe('síntese procedural', () => {
-  it.each(SAMPLE_GROUPS)('%s: amostras finitas, pico de −1 dBFS e duração prevista', (group) => {
-    const pcm = synthesize(group, 0, 44_100);
-    expect(pcm.length).toBe(Math.ceil(synthDuration(group) * 44_100));
-    let peak = 0;
-    for (const v of pcm) {
-      expect(Number.isFinite(v)).toBe(true);
-      peak = Math.max(peak, Math.abs(v));
-    }
-    expect(peak).toBeCloseTo(0.891, 3);
-  });
+  it.each(BUILTIN_SAMPLE_GROUPS)(
+    '%s: amostras finitas, pico de −1 dBFS e duração prevista',
+    (group) => {
+      const pcm = synthesize(group, 0, 44_100);
+      expect(pcm.length).toBe(Math.ceil(synthDuration(group) * 44_100));
+      let peak = 0;
+      for (const v of pcm) {
+        expect(Number.isFinite(v)).toBe(true);
+        peak = Math.max(peak, Math.abs(v));
+      }
+      expect(peak).toBeCloseTo(0.891, 3);
+    },
+  );
 
   it('variações diferem entre si e são determinísticas', () => {
     const a = synthesize('wood-light', 0, 44_100);
@@ -445,8 +450,8 @@ describe('planejamento dos sons', () => {
     ],
   };
   const dice = [
-    { dieId: 'a', definition: D6, profile: 'metal' as const },
-    { dieId: 'b', definition: D6, profile: 'crystal' as const },
+    { dieId: 'a', definition: D6, profile: resolveSoundProfile('metal') },
+    { dieId: 'b', definition: D6, profile: resolveSoundProfile('crystal') },
   ];
 
   it('é determinístico pela semente e não depende de outro RNG', () => {
@@ -508,7 +513,7 @@ describe('planejamento dos sons', () => {
       expect(e.gain).toBeLessThanOrEqual(1.2);
       expect(e.rate).toBeGreaterThan(0.5);
       expect(e.rate).toBeLessThan(2);
-      expect(e.variant).toBeLessThan(SAMPLE_GROUP_SIZES[e.group]);
+      expect(e.variant).toBeLessThan(sampleGroupSize(e.group));
     }
   });
 });

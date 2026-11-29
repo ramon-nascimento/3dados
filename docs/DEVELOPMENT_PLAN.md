@@ -14,14 +14,14 @@ O desenvolvimento foi dividido em nove etapas, todas concluídas, e segue em eta
 | 8     | API e integração       | ✅ Concluída |
 | 9     | Otimização e validação | ✅ Concluída |
 | 10    | Imagens nas faces      | ✅ Concluída |
-| 11    | Sons próprios por dado | Planejada    |
+| 11    | Sons próprios por dado | ✅ Concluída |
 | 12    | Som no resultado       | Planejada    |
 
 ## Como retomar o trabalho
 
 Este documento basta para continuar o projeto em uma sessão nova, sem depender de conversas anteriores.
 
-**Onde estamos.** As etapas 1 a 10 estão concluídas (versão 0.10.0). As etapas 11 e 12 estão planejadas ([Etapas 11 e 12](#etapas-11-e-12--sons-próprios-por-dado-planejadas)) e, como todas, só começam com pedido do responsável pelo projeto. Fora delas, os candidatos estão em "Decisões pendentes" e em "Pendências conhecidas".
+**Onde estamos.** As etapas 1 a 11 estão concluídas (versão 0.11.0). A Etapa 12 (som no resultado) está planejada ([Etapa 12](#etapa-12--som-no-resultado-planejada)) e, como todas, só começa com pedido do responsável pelo projeto. Fora delas, os candidatos estão em "Decisões pendentes" e em "Pendências conhecidas".
 
 **O que ler, nesta ordem:**
 
@@ -367,7 +367,7 @@ Além dos critérios:
 - **Cache de imagens** (`src/renderer/image-cache.ts`) com testes de unidade: carregamento único, falha avisada uma vez, nova tentativa só a pedido, tempo esgotado, capacidade e limpeza.
 - **O resultado não muda com as imagens:** a mesma semente dá os mesmos valores e faces com e sem o tema (`tests/integration/themes.test.ts`).
 - **Playground:** grupo "Imagens das faces" no painel de personalização, com teste de navegador.
-- **Validação completa** em 2026-11-28: `typecheck`, `lint`, `npm test` (34 arquivos, 957 testes), `build`, `npm run test:e2e` (74 testes, com as 17 capturas de referência e o teste de 200 rolagens: geometrias 22 e texturas 35, como na Etapa 9. **Ressalva:** em duas execuções da suíte inteira, 2 testes falharam em cada uma, diferentes a cada vez (tempo esgotado, poucos quadros medidos, `ERR_NETWORK_CHANGED`); os arquivos afetados passam inteiros rodando em separado, com 3 processos, e o teste de 200 rolagens passou sozinho. É a instabilidade sob carga já registrada nas pendências) e `npm run test:consumer` (pacote 0.10.0: 102 arquivos, 1.137.879 bytes).
+- **Validação completa** em 2026-11-28 e 29: `typecheck`, `lint`, `npm test` (34 arquivos, 957 testes), `build`, `npm run test:e2e` (74 testes, com as 17 capturas de referência e o teste de 200 rolagens: geometrias 22 e texturas 35, como na Etapa 9. **Ressalva:** em duas execuções da suíte inteira, 2 testes falharam em cada uma, diferentes a cada vez (tempo esgotado, poucos quadros medidos, `ERR_NETWORK_CHANGED`); os arquivos afetados passam inteiros rodando em separado, com 3 processos, e o teste de 200 rolagens passou sozinho. É a instabilidade sob carga já registrada nas pendências) e `npm run test:consumer` (pacote 0.10.0: 102 arquivos, 1.137.879 bytes).
 
 Mudanças em relação ao plano:
 
@@ -386,20 +386,54 @@ Descobertas desta etapa:
 - **`fit: 'contain'` em fundo ainda corta os cantos** em triângulos e pipas: a caixa de referência é o retângulo que envolve a face.
 - **Uma rolagem falhou uma vez no playground,** logo depois de o servidor de desenvolvimento subir, durante a conferência manual, e o erro não foi capturado. Não se repetiu em 6 tentativas com temas sendo registrados durante a rolagem, nem nos testes. Fica como pendência.
 
-## Etapas 11 e 12 — Sons próprios por dado (planejadas)
+## Etapa 11 — Sons próprios por dado ✅
 
-Aprovadas em plano em 2026-11-28, junto com a Etapa 10; nenhuma começou. Decisões já tomadas pelo responsável pelo projeto: os sons são entregues por URL, no tema; o "som por dado" cobre trocar os sons físicos, um som no lançamento e um som no resultado.
+Sons da aplicação nos dados, por tema: impactos leves e fortes, tombos, estabilização e lançamento, entregues por URL, com o perfil sonoro como base e reserva. Decisões em [ADR 0015](adr/0015-sons-do-tema.md).
 
-**Etapa 11 — Perfil sonoro próprio e som de lançamento (0.11.0).** Tamanho médio.
+Decisões do responsável pelo projeto, ao aprovar o plano (2026-11-28): os sons ficam no tema e chegam só por URL; "som por dado" cobre os sons físicos e o lançamento (esta etapa) e o resultado (Etapa 12). Aceitas por ele na fase de plano: `soundProfile` continua e vira a base; o som próprio vale em qualquer superfície, inclusive feltro; `data:` é recusado.
 
-- Contrato: `ThemeConfig.sounds = { impact?: { light?: string[]; heavy?: string[] }; roll?: string[]; settle?: string[]; launch?: string; gain?: number }`, com URLs. `soundProfile` continua existindo e vira a base: o que o tema não definir vem do perfil do material.
-- `src/audio/profiles.ts`: `SampleGroup` deixa de ser uma união fechada; os tamanhos dos grupos vêm de um registro.
-- `src/audio/planner.ts`: o perfil de cada dado passa a ser um perfil resolvido (grupos e ganho); `launch` por dado com tema próprio, sem repetir o mesmo som e atenuado pela quantidade. Continua puro e determinístico.
-- `src/audio/player.ts`: o banco aceita os grupos do tema (download com o áudio ligado, decodificação no desbloqueio, reserva no perfil base), com limite de duração.
-- `preloadTheme` passa a incluir os sons. Painel de áudio do playground, ADR 0015, documentação.
-- Evidência esperada: unidade do planejador (grupos do tema, determinismo, reserva) e do reprodutor com o ambiente falso de áudio; integração no motor; planejamento dentro do medido em `BENCHMARKS.md`.
+| Critério de aceite                                                                  | Evidência                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tema sem `sounds` soa exatamente como antes                                         | `tests/integration/theme-sounds.test.ts`: 12 rolagens com física real (1 a 20 dados, os seis perfis, madeira e feltro) produzem 772 sons cujo hash SHA-256 é o mesmo gerado pelo planejador da 0.10.0 (rodado de uma cópia de `HEAD` contra o novo, que deram eventos idênticos, ganhos bit a bit). `tests/unit/theme-sounds.test.ts`: `sounds: {}` e `sounds: { gain }` dão os mesmos eventos do perfil. Os testes de áudio anteriores passam sem mudar as expectativas.  |
+| Grupos do tema substituem os do perfil, grupo a grupo; o que falta vem da base      | `tests/unit/theme-sounds.test.ts`: o perfil resolvido; com só `impact.heavy`, apenas os impactos fortes mudam e todo outro evento é idêntico ao do perfil; impacto, tombo e estabilização do tema com reserva no grupo do perfil; no feltro, o som do tema vale também contra a mesa e o do perfil vira o baque; `gain` só nos sons do tema; altura original nos sons do tema. Integração: o motor agenda os grupos do tema e mantém os do perfil nos dados de outro tema. |
+| Determinismo do planejador com sons de tema                                         | `tests/unit/theme-sounds.test.ts`: mesma gravação e mesma semente dão os mesmos sons; outra semente, outros; a variação sorteada cabe no grupo do tema. A reserva não consulta o gerador de variações.                                                                                                                                                                                                                                                                     |
+| `launch` por dado: uma vez por som distinto, com atenuação                          | `tests/unit/theme-sounds.test.ts`: três dados com dois sons distintos tocam dois lançamentos (no primeiro dado de cada), mais o chacoalhar do dado sem lançamento; com todos os dados com som próprio, o chacoalhar some e vira reserva; ganho 0,6 × n^−0,5 conferido para 1, 2 e 4 sons; o mesmo som em três dados não soma; o chacoalhar fica com o volume dos dados que ainda o usam. No navegador, três d6 com o mesmo lançamento tocam o arquivo uma vez por rolagem. |
+| Falha de download ou de decodificação cai na base com um aviso, e a rolagem conclui | Unidade: 404 e arquivo corrompido tocam a reserva (grupo, ganho e altura da reserva), com um aviso por URL em duas rolagens; som de tema sem reserva é ignorado sem erro. Integração: rolagens com arquivos quebrados concluem, um aviso por URL. Navegador (`tests/e2e/theme-sounds.spec.ts`): um 404 de verdade, duas rolagens concluídas, sem aviso novo nas rolagens.                                                                                                  |
+| Limite de vozes e `stopAll` continuam valendo para os sons de tema                  | Unidade: 12 sons de tema com 3 vozes nunca passam de 3 e descartam ou interrompem; `stopAll` corta os tocando e os agendados. Integração: 20 dados de tema com 6 vozes; cancelar a rolagem silencia os sons do tema.                                                                                                                                                                                                                                                       |
+| `preloadTheme` informa as URLs de som que falharam                                  | Integração: URLs de som em `details.urls` e `details.sounds`, com as de imagem antes, em `details.images`; corrigidas, uma nova chamada resolve. Unidade: `loadThemeSounds` tenta de novo só as que falharam; com o áudio desligado não baixa; antes do gesto confere só o download. Navegador: `details.urls` com o arquivo 404.                                                                                                                                          |
+| Validação do tema: casos inválidos apontam o caminho                                | `tests/unit/theme.test.ts`: 15 casos (`sounds` não objeto, campo desconhecido, `impact` errado, lista vazia, 5 variações, `data:`, `javascript:`, espaço, URL não texto, lançamento em lista, ganho fora de 0–2 ou em texto), cada um com o caminho (`sounds.impact.heavy[1]: …`); ida e volta de cada grupo; temas v1 e v2 saem na v3; uma biblioteca na v2 recusaria a v3 pedindo atualização.                                                                           |
+| Teste de navegador com tema com sons próprios                                       | `tests/e2e/theme-sounds.spec.ts`: no Chromium, o motor baixa os sons ao registrar o tema (antes do gesto), agenda o lançamento e os impactos do tema (identificados pela duração dos arquivos), cai no perfil base no 404 e `preloadTheme` aponta a URL. Um segundo teste cobre o painel do playground.                                                                                                                                                                    |
 
-**Etapa 12 — Som no resultado (0.12.0).** Tamanho pequeno a médio.
+Além dos critérios:
+
+- **Limite de 10 segundos por som**, com aviso por URL e rampa no fim (unidade, com um arquivo de 60 s tocado a 2× durando 5 s).
+- **Download só com o áudio ligado:** desligado, registrar um tema e chamar `preloadTheme` não baixam nada; ao ligar, os sons dos temas registrados são baixados (unidade e integração). Arquivos que nenhum tema usa mais são descartados, e o mesmo arquivo em dois temas é baixado uma vez.
+- **O som do tema não muda valores nem trajetórias** (integração, mesma semente com e sem o tema com sons).
+- **Playground:** grupo "Sons do tema" no painel de personalização: URLs por grupo, ganho, sons de exemplo (amostras do pacote trocadas de papel: sino no lançamento, metal nos impactos fortes, vidro nos leves, pedra nos tombos), "Ouvir" e "Conferir". Conferido à mão no navegador do aplicativo: depois do desbloqueio, uma rolagem tocou só os arquivos do tema.
+- **Validação completa** em 2026-11-28 e 29: `typecheck`, `lint`, `npm test` (36 arquivos, 1012 testes), `build`, `npm run test:e2e` (76 testes. **Ressalva:** na execução completa, 71 passaram e 4 falharam por tempo ou por quadros sob carga, em arquivos que esta etapa não tocou além da versão do esquema: perda de contexto no meio da animação, temas com imagens sem acumular texturas (tempo esgotado), painel de desempenho (9 quadros medidos, mínimo 10) e `maxFps`; o teste de 200 rolagens não rodou porque depende do projeto principal. Rodando em separado, com 3 processos, os três arquivos passaram inteiros (16 testes), e o de 200 rolagens passou sozinho, com geometrias 22 e texturas 35, como na Etapa 10. Os 2 testes novos passaram 3 vezes seguidas em separado), `npm run test:consumer` (pacote 0.11.0: 102 arquivos, 1.149.291 bytes) e o benchmark do áudio (`tests/bench/audio-plan.test.ts`): o planejamento com sons de tema custa o mesmo que sem, e o sem ficou no medido na Etapa 6 ([BENCHMARKS.md](BENCHMARKS.md#sons-do-tema-etapa-11)).
+
+Mudanças em relação ao plano:
+
+- **Os sons do tema ficaram no painel de personalização**, não no de áudio: é onde o tema é editado, salvo e exportado, e o grupo segue o modelo do das imagens. O painel de áudio não mudou.
+- **O "registro" dos tamanhos é o nome do grupo.** Um grupo de tema se chama `theme:` seguido das URLs, e `sampleGroupSize()` conta as URLs (os embutidos vêm da tabela do pacote, agora `BUILTIN_SAMPLE_GROUP_SIZES`). Um registro com estado tornaria o planejador dependente da ordem de registro dos temas; assim ele continua puro.
+- **Cada evento de tema leva a sua reserva** (`SoundEvent.fallback`), calculada pelo planejador. O reprodutor não conhece perfis, e a reserva tinha de vir de quem conhece.
+- **`gain` vale só para os sons do tema** e os sons do tema tocam na altura original. O contrato não dizia; a alternativa (multiplicar também os do perfil) mudaria os sons que o tema não definiu, contra "o que falta vem da base".
+- **O chacoalhar padrão continua** para os dados sem lançamento próprio e só some quando todos têm o seu. O plano não dizia o que acontecia com ele.
+- **Os sons são baixados ao registrar o tema**, não na primeira rolagem (com o áudio ligado), para que a primeira rolagem com o tema não soe com a reserva.
+- **`preloadTheme` com o áudio desligado não confere os sons**, para respeitar "download só com o áudio ligado"; antes do gesto, confere só o download.
+- **Esquema de tema na versão 3**, pela regra da Etapa 10. Consequência: um tema salvo pela 0.11.0 não abre na 0.10.0 mesmo sem sons.
+- **Nova tentativa avisa de novo.** Uma URL que falha é avisada uma vez; `preloadTheme` tenta de novo, e se falhar de novo avisa de novo, como o cache de imagens.
+- **API interna renomeada:** `SAMPLE_GROUPS` e `SAMPLE_GROUP_SIZES` passaram a `BUILTIN_…`, e `RollSoundDie.profile` é um perfil resolvido. Nada disso está na API pública.
+
+Descobertas desta etapa:
+
+- **O lançamento da rolagem que libera o áudio pode ficar de fora.** No playground, a primeira rolagem depois do desbloqueio perdeu o som de lançamento (`skipped: 1`): o banco demorou mais que os 40 ms de tolerância. É o comportamento da Etapa 6, mais perceptível com um lançamento próprio que é o único som do instante zero.
+- **No navegador, a decodificação muda pouco a duração.** O teste identifica os sons do tema pela duração do arquivo decodificado na mesma taxa do contexto, com tolerância de 5 ms.
+- **O 404 de um som aparece duas vezes no console do navegador:** o aviso do motor e a linha de rede do próprio Chromium. Os testes filtram a linha de rede, como já faziam com as imagens.
+
+## Etapa 12 — Som no resultado (planejada)
+
+Aprovada em plano em 2026-11-28, junto com as Etapas 10 e 11; não começou. Versão 0.12.0, tamanho pequeno a médio.
 
 - Contrato, dentro de `sounds`: `result?: { [tipo]: { [valor]: url } }`, com `'*'` para qualquer valor; no d100, o total.
 - Novo tipo de som `result` no planejador, no instante em que o dado para (o valor é conhecido antes da animação). O mesmo som em vários dados quase juntos vira uma voz só; vozes de resultado não são cortadas pelo limite de vozes.
@@ -407,15 +441,15 @@ Aprovadas em plano em 2026-11-28, junto com a Etapa 10; nenhuma começou. Decis�
 
 ## Painéis do playground
 
-| Painel         | Etapa | Situação                                                                                                                                                                                               |
-| -------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Rolagem        | 2–4   | Pronto: tipo, quantidade e valores predeterminados por dado.                                                                                                                                           |
-| Personalização | 5, 10 | Pronto: edição ao vivo, salvar no navegador, exportar e importar; imagens por face, com figuras de exemplo e conferência das URLs.                                                                     |
-| Áudio          | 6     | Pronto: liga e desliga, volume, superfície, impactos de teste por perfil, sons especiais e vozes medidas.                                                                                              |
-| Efeitos        | 7     | Pronto: nível, intensidade, cor, duração, disparo por efeito, regras de exemplo e estatísticas medidas.                                                                                                |
-| Integração     | 8     | Pronto: servidor simulado com latência, repetição, ordem inversa, cancelamentos, limpeza e mensagem inválida; registro e contadores.                                                                   |
-| Desempenho     | 9     | Pronto: última rolagem (pré-simulação, maior trecho, tentativas, colisões, duração, recuperados), quadros (taxa, intervalo e CPU por quadro), cena e memória, qualidade, contexto gráfico e benchmark. |
-| Física         | 9     | Pronto: 12 parâmetros ajustáveis com o motor em uso e restauração dos padrões.                                                                                                                         |
+| Painel         | Etapa     | Situação                                                                                                                                                                                               |
+| -------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Rolagem        | 2–4       | Pronto: tipo, quantidade e valores predeterminados por dado.                                                                                                                                           |
+| Personalização | 5, 10, 11 | Pronto: edição ao vivo, salvar no navegador, exportar e importar; imagens por face, com figuras de exemplo e conferência das URLs; sons do tema, com exemplos, "Ouvir" e conferência.                  |
+| Áudio          | 6         | Pronto: liga e desliga, volume, superfície, impactos de teste por perfil, sons especiais e vozes medidas.                                                                                              |
+| Efeitos        | 7         | Pronto: nível, intensidade, cor, duração, disparo por efeito, regras de exemplo e estatísticas medidas.                                                                                                |
+| Integração     | 8         | Pronto: servidor simulado com latência, repetição, ordem inversa, cancelamentos, limpeza e mensagem inválida; registro e contadores.                                                                   |
+| Desempenho     | 9         | Pronto: última rolagem (pré-simulação, maior trecho, tentativas, colisões, duração, recuperados), quadros (taxa, intervalo e CPU por quadro), cena e memória, qualidade, contexto gráfico e benchmark. |
+| Física         | 9         | Pronto: 12 parâmetros ajustáveis com o motor em uso e restauração dos padrões.                                                                                                                         |
 
 ## Pendências conhecidas
 
@@ -423,6 +457,7 @@ Itens observados no caminho que não pertencem a uma etapa específica ou que pr
 
 - **Sem integração contínua.** Os testes rodam só localmente. Um workflow no GitHub que rode tipos, lint e testes a cada push não está no plano e depende de decisão.
 - **Capturas visuais por sistema operacional.** Só há referências para Windows, geradas com WebGL por software. Em outro sistema, a primeira execução de `tests/visual` precisa de `--update-snapshots` e de conferência das imagens.
+- **Sons do tema:** o limite de 10 s vale para o que toca, não para o que é decodificado; registrar um tema com sons baixa os arquivos mesmo sem rolar o tema; o lançamento da rolagem que libera o áudio pode ficar de fora; a qualidade dos sons da aplicação não é testável ([ADR 0015](adr/0015-sons-do-tema.md)).
 - **Imagens nas faces:** o giro da figura visto pela câmera é arbitrário; a emissão nos números clareia a figura; não há teste de perda de contexto com imagens na mesa; os quadros não foram medidos de novo ([ADR 0014](adr/0014-imagens-nas-faces.md)).
 - **Uma rolagem falhou uma vez no playground** logo depois de o servidor de desenvolvimento subir (Etapa 10), sem o erro capturado e sem se repetir.
 - **Vidro e cristal na bandeja** ficam escuros sobre o feltro escuro: a transmissão mostra o que está atrás ([ADR 0009](adr/0009-temas-e-materiais.md)).
@@ -458,6 +493,7 @@ Nenhuma decisão bloqueia o que está feito. Ficam para o responsável pelo proj
 
 Decididas:
 
+- Sons do tema: no tema, só por URL, perfil como base grupo a grupo, valem no feltro, `data:` recusado, lançamento uma vez por som; esquema de tema na versão 3 ([ADR 0015](adr/0015-sons-do-tema.md)).
 - Imagens nas faces: modo por face, no tema, só por URL; esquema de tema na versão 2 ([ADR 0014](adr/0014-imagens-nas-faces.md)).
 
 - Desempenho: pré-simulação na thread principal, fatiada, sem Web Worker; a rolagem conclui sem contexto gráfico; física ajustável por `setPhysics`; limites provisórios medidos em um computador ([ADR 0013](adr/0013-desempenho-e-contexto-grafico.md)).

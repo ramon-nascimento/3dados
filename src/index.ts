@@ -95,6 +95,7 @@ export type {
   ThemeEmissive,
   ThemeFaceImages,
   ThemeSchemaVersion,
+  ThemeSounds,
 } from './customization';
 
 export { DEFAULT_PHYSICS_CONFIG, PHYSICS_LIMITS } from './physics/config';
