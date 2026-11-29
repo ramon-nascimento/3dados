@@ -1,5 +1,11 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { DiceAudio, planRollSounds, type AudioOptions, type SoundProfile } from '../../src/audio';
+import {
+  DiceAudio,
+  planRollSounds,
+  resolveSoundProfile,
+  type AudioOptions,
+  type SoundProfile,
+} from '../../src/audio';
 import { D6 } from '../../src/core/dice/d6';
 import { D8, D12, D20 } from '../../src/core/dice/platonic';
 import type { RollCompleted, RollOutcome } from '../../src/core/types';
@@ -72,7 +78,10 @@ describe('limite de vozes com 20 dados (física real)', () => {
       const profiles: SoundProfile[] = ['plastic', 'metal', 'glass', 'wood', 'stone'];
       const events = planRollSounds({
         recording,
-        dice: dice.map((die, i) => ({ ...die, profile: profiles[i % profiles.length]! })),
+        dice: dice.map((die, i) => ({
+          ...die,
+          profile: resolveSoundProfile(profiles[i % profiles.length]!),
+        })),
         surface: 'wood',
         seed,
       });
@@ -92,7 +101,7 @@ describe('limite de vozes com 20 dados (física real)', () => {
     const { dice, recording } = await twentyDice(3);
     const events = planRollSounds({
       recording,
-      dice: dice.map((die) => ({ ...die, profile: 'plastic' as const })),
+      dice: dice.map((die) => ({ ...die, profile: resolveSoundProfile('plastic') })),
       surface: 'wood',
       seed: 3,
     });

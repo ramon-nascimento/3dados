@@ -178,7 +178,7 @@ import { DiceEngine, parseTheme, serializeTheme } from '3dados';
 const engine = await DiceEngine.create(elemento, {
   // Tema padrão da mesa: vale para dados sem `theme`.
   theme: {
-    schemaVersion: 2,
+    schemaVersion: 3,
     id: 'mesa',
     name: 'Mesa',
     material: 'wood',
@@ -203,7 +203,7 @@ localStorage.setItem('tema', serializeTheme(engine.getTheme('tema-da-ana')!));
 - Registrar de novo um `id` existente redesenha os dados que estão na mesa, sem movê-los.
 - O tema nunca muda o valor. O material muda a física, e portanto a trajetória: em multiplayer, jogadores com temas diferentes veem caminhos diferentes e o mesmo resultado.
 - Fontes de tema (`font`) precisam estar carregadas na página pela aplicação. Sem isso, o motor usa a fonte incluída.
-- Temas salvos com `schemaVersion: 1` continuam válidos; `parseTheme` os devolve na versão 2.
+- Temas salvos com `schemaVersion` 1 ou 2 continuam válidos; `parseTheme` os devolve na versão 3. Um tema salvo pela 0.11.0 (versão 3) não abre em uma versão anterior do 3dados: em multiplayer, atualize todos os clientes juntos.
 
 ### Imagens nas faces
 
@@ -211,7 +211,7 @@ O usuário escolhe uma imagem para cada face; a aplicação guarda o arquivo ond
 
 ```ts
 const tema = parseTheme({
-  schemaVersion: 2,
+  schemaVersion: 3,
   id: 'tema-da-ana',
   name: 'Dados da Ana',
   material: 'plastic',
@@ -245,6 +245,47 @@ try {
 - **Orientação.** A figura pode aparecer de lado: o motor garante a face para cima, não o giro dela.
 - **Um dado só.** As imagens valem para o tema. Para um único dado com imagens, registre um tema para ele e peça-o em um grupo próprio: `{ type: 'd20', theme: 'destino' }`.
 - Em máquinas sem GPU (WebGL por software), `quality: 'auto'` começa no nível mais barato; nas demais, desce de nível se os quadros medidos ficarem lentos. `engine.quality` informa o nível em vigor. Ver [Desempenho e estabilidade](#desempenho-e-estabilidade).
+
+### Sons do tema
+
+Os dados de um tema podem ter sons próprios: impactos leves e fortes, tombos, estabilização e lançamento. Como as imagens, a aplicação hospeda os arquivos e entrega só as URLs, dentro do tema. O formato está em [API.md](API.md#sons-do-tema).
+
+```ts
+const tema = parseTheme({
+  schemaVersion: 3,
+  id: 'tema-da-ana',
+  name: 'Dados da Ana',
+  material: 'wood',
+  colors: { primary: '#8a5a32', secondary: '#5e3b1e', numbers: '#f4ead8' },
+  sounds: {
+    // Até 4 variações por grupo; o que faltar vem do som da madeira.
+    impact: {
+      heavy: [
+        'https://cdn.exemplo.com/ana/pancada-1.mp3',
+        'https://cdn.exemplo.com/ana/pancada-2.mp3',
+      ],
+    },
+    launch: 'https://cdn.exemplo.com/ana/sopro.mp3',
+  },
+});
+engine.registerTheme(tema); // com o áudio ligado, os sons começam a baixar aqui
+
+try {
+  await engine.preloadTheme(tema.id); // confere imagens e sons
+} catch (error) {
+  if (isDiceError(error) && error.code === 'ASSET_LOAD_FAILED') {
+    avisar(`Não abriram: ${(error.details?.urls as string[]).join(', ')}`);
+  }
+}
+```
+
+- **O perfil é a base.** Cada grupo que o tema não definir soa como o material (ou como `soundProfile`). Não é preciso fornecer todos os sons.
+- **Arquivos curtos, em MP3 ou WAV.** Cada som toca no máximo 10 segundos. Impactos e tombos funcionam melhor com menos de meio segundo e sem silêncio no começo: o som é agendado no instante do contato.
+- **Volume.** Normalize os arquivos (pico perto de −1 dBFS, como os do pacote) e ajuste o conjunto com `sounds.gain` (0 a 2). O ganho do tema não muda os sons do perfil.
+- **Falhas.** Um arquivo que não abre toca o som do perfil no lugar, com um aviso no console; a rolagem segue igual.
+- **CORS e CSP.** Sons de outra origem precisam de `Access-Control-Allow-Origin`; com CSP, inclua a origem em `connect-src`.
+- **Multiplayer.** Cada cliente baixa os sons pela URL do tema, como as imagens. URLs `blob:` só valem na página que as criou.
+- **Áudio desligado.** Com o áudio desligado, nada é baixado; ao ligar, o motor baixa os sons dos temas registrados.
 
 ## Elementos junto aos dados
 
@@ -343,7 +384,7 @@ const engine = await DiceEngine.create(container, {
 });
 ```
 
-**Material e superfície.** O som de cada dado segue o material do tema, ou `soundProfile` quando o tema define um. A superfície é madeira no overlay (a mesa do VTT) e feltro na bandeja; troque com `audio.surface` ou `engine.audio.setSurface()`.
+**Material e superfície.** O som de cada dado segue o material do tema, ou `soundProfile` quando o tema define um, e os sons próprios do tema quando ele os tem ([Sons do tema](#sons-do-tema)). A superfície é madeira no overlay (a mesa do VTT) e feltro na bandeja; troque com `audio.surface` ou `engine.audio.setSurface()`.
 
 **Sons de destaque.** O motor não sabe o que é um crítico. A aplicação decide e toca um som especial:
 

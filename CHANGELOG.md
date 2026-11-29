@@ -4,6 +4,33 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Enq
 
 ## [Não lançado]
 
+## [0.11.0] — 2026-11-28
+
+Etapa 11 — Perfil sonoro próprio e som de lançamento.
+
+### Adicionado
+
+- `ThemeConfig.sounds`: sons próprios dos dados do tema, por URL. `impact.light`, `impact.heavy`, `roll` e `settle` são listas de 1 a 4 variações; `launch` é o som de lançamento; `gain` (0 a 2) ajusta o volume dos sons do tema. Cada grupo que o tema não define vem do perfil sonoro (`soundProfile` ou o do material), e os sons do tema valem em qualquer superfície, inclusive no feltro.
+- Lançamento por dado: cada som de lançamento do tema toca uma vez por rolagem, mesmo em vários dados, atenuado pela quantidade de sons de lançamento. O chacoalhar padrão continua para os dados sem lançamento próprio.
+- Reserva no perfil base: um som do tema que não baixa, não decodifica ou ainda não chegou toca o som equivalente do perfil, com um aviso no console por URL. A rolagem nunca falha por causa de um som.
+- Limite de 10 segundos por som, com aviso.
+- `engine.preloadTheme(id)` passa a carregar também os sons do tema; as URLs que falharam (imagens e sons) ficam em `details.urls`, separadas em `details.images` e `details.sounds`.
+- Exportado: o tipo `ThemeSounds`.
+- Playground: grupo "Sons do tema" no painel de personalização, com URLs por grupo, ganho, sons de exemplo (amostras do pacote trocadas de papel), "Ouvir" e "Conferir".
+- Testes: validação de `sounds` com o caminho do campo; perfil resolvido, grupos do tema, feltro, ganho, determinismo e lançamento por dado no planejador; banco do reprodutor com download só ligado, reserva, aviso por URL, limite de duração, limite de vozes e `stopAll`; motor com sons de tema, `preloadTheme` e falhas; um hash que confirma que um tema sem `sounds` produz os mesmos sons da 0.10.0; e, no navegador, um tema com sons próprios e um arquivo quebrado, e o painel.
+
+### Alterado
+
+- **O esquema de tema passou à versão 3** (`THEME_SCHEMA_VERSION`). Temas das versões 1 e 2 continuam válidos e saem de `parseTheme` e de `serializeTheme` com `schemaVersion: 3`. O tipo `ThemeConfig` aceita `schemaVersion: 1 | 2 | 3`.
+- Internos do áudio (fora da API pública): `SampleGroup` deixou de ser uma união fechada; os tamanhos dos grupos vêm de `sampleGroupSize()`, e `SAMPLE_GROUPS` e `SAMPLE_GROUP_SIZES` passaram a `BUILTIN_SAMPLE_GROUPS` e `BUILTIN_SAMPLE_GROUP_SIZES`. `planRollSounds` recebe um perfil resolvido (`resolveSoundProfile`) por dado, e os eventos de tema levam a reserva em `fallback`.
+
+### Limitações conhecidas
+
+- Um tema da versão 3 não carrega em um 3dados anterior à 0.11.0, mesmo sem `sounds`.
+- O limite de 10 segundos vale para o que toca; o arquivo é decodificado inteiro.
+- Registrar um tema com sons, com o áudio ligado, baixa os arquivos mesmo que o tema nunca seja rolado.
+- A qualidade dos sons da aplicação não é verificável por teste.
+
 ## [0.10.0] — 2026-11-28
 
 Etapa 10 — Imagens nas faces.

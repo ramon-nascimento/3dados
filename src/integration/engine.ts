@@ -4,8 +4,10 @@ import {
   isSoundProfile,
   parseAudioOptions,
   planRollSounds,
+  resolveSoundProfile,
   type AudioOptions,
   type DiceAudioControls,
+  type ResolvedSoundProfile,
   type SoundProfile,
 } from '../audio';
 import { D6 } from '../core/dice/d6';
@@ -48,6 +50,7 @@ import {
   materialPhysics,
   parseTheme,
   resolveAppearance,
+  themeSoundUrls,
   type ResolvedAppearance,
   type ThemeConfig,
 } from '../customization';
@@ -274,6 +277,12 @@ interface ActiveRoll {
 function toDiceError(error: unknown): DiceError {
   if (isDiceError(error)) return error;
   return new DiceError('INTERNAL_ERROR', 'Falha inesperada durante a rolagem.', { cause: error });
+}
+
+/** URLs que falharam, em `details.urls` de um `ASSET_LOAD_FAILED`. */
+function urlsOf(error: DiceError): string[] {
+  const urls = error.details?.urls;
+  return Array.isArray(urls) ? urls.filter((url): url is string => typeof url === 'string') : [];
 }
 
 /**
@@ -572,6 +581,8 @@ export class DiceEngine {
     const parsed = parseTheme(theme);
     this.themes.set(parsed.id, parsed);
     this.warnedThemes.delete(parsed.id);
+    // Com o áudio ligado, os sons do tema começam a baixar já.
+    this.audioPlayer.setThemeSounds(parsed.id, themeSoundUrls(parsed));
     this.refreshTable();
   }
 
@@ -591,11 +602,15 @@ export class DiceEngine {
   }
 
   /**
-   * Carrega as imagens de um tema registrado e espera por todas, para que a
-   * primeira rolagem já as mostre. Rejeita com `DiceError` `ASSET_LOAD_FAILED`
-   * (as URLs ficam em `details.urls`) se alguma não carregar, o que serve para
-   * conferir as URLs que um usuário informou. Sem a chamada, as imagens são
-   * carregadas na primeira rolagem que usa o tema.
+   * Carrega as imagens e os sons de um tema registrado e espera por todos,
+   * para que a primeira rolagem já os use. Rejeita com `DiceError`
+   * `ASSET_LOAD_FAILED` (as URLs de imagem e de som que falharam ficam em
+   * `details.urls`) se algum não carregar, o que serve para conferir as URLs
+   * que um usuário informou. Sem a chamada, as imagens são carregadas na
+   * primeira rolagem que usa o tema, e os sons, ao registrá-lo.
+   *
+   * Os sons só são baixados com o áudio ligado; antes do primeiro gesto, só o
+   * download é conferido (a decodificação depende do contexto de áudio).
    *
    * Lança `INVALID_ARGUMENT` se o tema não existir.
    */
@@ -607,9 +622,26 @@ export class DiceEngine {
         details: { id, known: [...this.themes.keys()] },
       });
     }
-    await this.deps.renderer.preload([resolveAppearance(theme)]);
+    const [images, sounds] = await Promise.allSettled([
+      this.deps.renderer.preload([resolveAppearance(theme)]),
+      this.audioPlayer.loadThemeSounds(themeSoundUrls(theme)),
+    ]);
     // Dados do tema já na mesa ganham as imagens que acabaram de chegar.
-    if (!this.destroyed) this.refreshTable();
+    if (images.status === 'fulfilled' && !this.destroyed) this.refreshTable();
+    const failedSounds = sounds.status === 'fulfilled' ? sounds.value : [];
+    if (images.status === 'fulfilled' && failedSounds.length === 0) return;
+    if (images.status === 'rejected' && failedSounds.length === 0) throw images.reason;
+    const imageError = images.status === 'rejected' ? toDiceError(images.reason) : undefined;
+    const failedImages = imageError ? urlsOf(imageError) : [];
+    const urls = [...failedImages, ...failedSounds];
+    throw new DiceError(
+      'ASSET_LOAD_FAILED',
+      `Não foi possível carregar ${urls.length} arquivo(s) do tema "${id}": ${urls.join(', ')}.`,
+      {
+        details: { urls, images: failedImages, sounds: failedSounds },
+        ...(imageError ? { cause: imageError } : {}),
+      },
+    );
   }
 
   /** Cópia de um tema registrado, ou `undefined`. */
@@ -1362,8 +1394,16 @@ export class DiceEngine {
     }
   }
 
-  /** Perfil sonoro de um tema: o do tema, ou o do material. */
-  private soundProfileOf(theme: ThemeConfig): SoundProfile {
+  /**
+   * Perfil sonoro resolvido de um tema: os grupos de `sounds` sobre o perfil
+   * base, que é o `soundProfile` do tema ou o do material.
+   */
+  private soundProfileOf(theme: ThemeConfig): ResolvedSoundProfile {
+    return resolveSoundProfile(this.baseSoundProfileOf(theme), theme.sounds);
+  }
+
+  /** Perfil sonoro base de um tema: o do tema, ou o do material. */
+  private baseSoundProfileOf(theme: ThemeConfig): SoundProfile {
     const fallback = MATERIAL_PRESETS[theme.material].soundProfile;
     const requested = theme.soundProfile ?? fallback;
     if (isSoundProfile(requested)) return requested;

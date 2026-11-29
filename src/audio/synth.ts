@@ -1,5 +1,5 @@
 import { createSeededRandomSource, randomFloat } from '../core/random';
-import { SAMPLE_GROUPS, type SampleGroup } from './profiles';
+import { BUILTIN_SAMPLE_GROUPS, type BuiltinSampleGroup } from './profiles';
 
 /**
  * Síntese procedural: o som de reserva quando a aplicação não informa onde
@@ -25,7 +25,7 @@ interface Recipe {
   clickSpacing?: number;
 }
 
-const RECIPES: Readonly<Record<SampleGroup, Recipe>> = {
+const RECIPES: Readonly<Record<BuiltinSampleGroup, Recipe>> = {
   'plastic-light': { modes: [2400, 3900, 5600], decay: 0.05, noise: 0.45, noiseLength: 0.004 },
   'plastic-heavy': { modes: [1700, 2900, 4400], decay: 0.09, noise: 0.5, noiseLength: 0.006 },
   'wood-light': { modes: [780, 1350, 2250], decay: 0.06, noise: 0.5, noiseLength: 0.005 },
@@ -55,7 +55,7 @@ const RECIPES: Readonly<Record<SampleGroup, Recipe>> = {
 };
 
 /** Duração total de um som sintetizado, em segundos. */
-export function synthDuration(group: SampleGroup): number {
+export function synthDuration(group: BuiltinSampleGroup): number {
   const recipe = RECIPES[group];
   const clicks = recipe.clicks ?? 1;
   return (clicks - 1) * (recipe.clickSpacing ?? 0) + recipe.decay + 0.01;
@@ -66,10 +66,14 @@ export function synthDuration(group: SampleGroup): number {
  * variação muda a fase do ruído, desafina levemente os modos e, no
  * lançamento, o ritmo dos estalos.
  */
-export function synthesize(group: SampleGroup, variant: number, sampleRate: number): Float32Array {
+export function synthesize(
+  group: BuiltinSampleGroup,
+  variant: number,
+  sampleRate: number,
+): Float32Array {
   const recipe = RECIPES[group];
   const rng = createSeededRandomSource(
-    (SAMPLE_GROUPS.indexOf(group) * 7919 + variant * 104729 + 1) >>> 0,
+    (BUILTIN_SAMPLE_GROUPS.indexOf(group) * 7919 + variant * 104729 + 1) >>> 0,
   );
   const length = Math.ceil(synthDuration(group) * sampleRate);
   const out = new Float32Array(length);

@@ -2,12 +2,13 @@ import { DiceError } from '../core/errors';
 import { createSeededRandomSource, type RandomSource } from '../core/random';
 import { impactSound, type SoundEvent } from './planner';
 import {
+  BUILTIN_SAMPLE_GROUPS,
+  BUILTIN_SAMPLE_GROUP_SIZES,
   BUILTIN_SOUNDS,
-  SAMPLE_GROUPS,
-  SAMPLE_GROUP_SIZES,
   isSoundProfile,
   isSurface,
   sampleFileName,
+  themeGroupUrls,
   type SampleGroup,
   type SoundProfile,
   type Surface,
@@ -181,6 +182,26 @@ const CUT_FADE = 0.008;
 /** Um som atrasado até isto ainda toca; mais que isso, já não combina com a imagem. */
 const LATE_TOLERANCE = 0.04;
 const SOUND_NAME = /^[A-Za-z0-9._-]{1,64}$/;
+/**
+ * Duração máxima de um som, em segundos. Um arquivo mais longo toca só até
+ * aqui (com uma rampa no fim), para não prender uma voz indefinidamente.
+ */
+export const MAX_SOUND_SECONDS = 10;
+/** Rampa ao cortar um som no limite de duração. */
+const LIMIT_FADE = 0.05;
+
+/** Um arquivo de som de tema, por URL. */
+interface ThemeFile {
+  /** Download; resolve com `undefined` se falhou. */
+  data?: Promise<ArrayBuffer | undefined>;
+  /** Bytes já baixados, à espera do contexto para decodificar. */
+  bytes?: ArrayBuffer | undefined;
+  /** Decodificação: uma só por arquivo. Nunca rejeita. */
+  decoding?: Promise<void>;
+  buffer?: AudioBuffer;
+  /** Não baixou ou não decodificou: toca a reserva até uma nova tentativa. */
+  failed: boolean;
+}
 
 function invalid(message: string, details: Record<string, unknown>): DiceError {
   return new DiceError('INVALID_ARGUMENT', message, { details });
@@ -282,6 +303,13 @@ export class DiceAudio implements DiceAudioControls {
   private generation = 0;
   private source: SoundSource = 'none';
 
+  /** Arquivos dos sons de tema, por URL. */
+  private readonly themeFiles = new Map<string, ThemeFile>();
+  /** URLs de som de cada tema registrado. */
+  private readonly themeRefs = new Map<string, readonly string[]>();
+  /** URLs de som de tema que falharam ou passaram do limite, já avisadas no console. */
+  private readonly warnedUrls = new Set<string>();
+
   /** Sons especiais registrados pela aplicação. */
   private readonly custom = new Map<
     string,
@@ -345,6 +373,7 @@ export class DiceAudio implements DiceAudioControls {
       return;
     }
     this.prepareWhileLocked();
+    this.fetchThemeFiles();
     // Ligar dentro de um clique já libera o áudio.
     if (this.env.hasUserActivation()) void this.unlock();
   }
@@ -422,13 +451,131 @@ export class DiceAudio implements DiceAudioControls {
     const earliest = context.currentTime + SCHEDULE_LEAD;
     for (const event of events) {
       const when = origin + event.timeMs / 1000;
-      const buffer = this.buffers.get(bankKey(event.group, event.variant));
+      let buffer = this.bufferFor(event.group, event.variant);
+      let { gain, rate } = event;
+      // Som de tema que não está carregado: toca o do perfil base.
+      if (!buffer && event.fallback) {
+        buffer = this.bufferFor(event.fallback.group, event.fallback.variant);
+        ({ gain, rate } = event.fallback);
+      }
       if (!buffer || when < earliest - LATE_TOLERANCE) {
         this.counters.skipped++;
         continue;
       }
-      this.startVoice(buffer, Math.max(when, earliest), event.gain, event.rate);
+      this.startVoice(buffer, Math.max(when, earliest), gain, rate);
     }
+  }
+
+  /** Buffer de uma variação: do banco embutido ou de um arquivo de tema já decodificado. */
+  private bufferFor(group: SampleGroup, variant: number): AudioBuffer | undefined {
+    const urls = themeGroupUrls(group);
+    if (urls) {
+      const url = urls[variant];
+      return url === undefined ? undefined : this.themeFiles.get(url)?.buffer;
+    }
+    return this.buffers.get(bankKey(group, variant));
+  }
+
+  /**
+   * Informa as URLs de som de um tema (vazia para um tema sem sons). Com o
+   * áudio ligado, os arquivos novos são baixados logo e decodificados quando
+   * houver contexto; desligado, nada é baixado até ligar. Arquivos que nenhum
+   * tema usa mais são descartados.
+   */
+  setThemeSounds(themeId: string, urls: readonly string[]): void {
+    if (this.disposed) return;
+    if (urls.length === 0) this.themeRefs.delete(themeId);
+    else this.themeRefs.set(themeId, [...urls]);
+    const used = new Set([...this.themeRefs.values()].flat());
+    for (const url of this.themeFiles.keys()) {
+      if (!used.has(url)) this.themeFiles.delete(url);
+    }
+    for (const url of used) {
+      if (!this.themeFiles.has(url)) this.themeFiles.set(url, { failed: false });
+    }
+    this.fetchThemeFiles();
+  }
+
+  /**
+   * Carrega os sons de tema indicados e espera por eles. Resolve com as URLs
+   * que falharam (vazia se todas carregaram). Tenta de novo as que já tinham
+   * falhado. Com o áudio desligado não baixa nada e resolve vazia; sem
+   * contexto (antes do primeiro gesto), só o download é conferido.
+   */
+  async loadThemeSounds(urls: readonly string[]): Promise<string[]> {
+    if (!this.enabledFlag || this.disposed) return [];
+    const unique = [...new Set(urls)];
+    for (const url of unique) {
+      const file = this.themeFiles.get(url);
+      if (!file || file.failed) {
+        this.themeFiles.set(url, { failed: false });
+        this.warnedUrls.delete(url);
+      }
+    }
+    this.fetchThemeFiles();
+    const files = unique.map((url) => [url, this.themeFiles.get(url)!] as const);
+    await Promise.all(files.map(([, file]) => file.data ?? Promise.resolve(undefined)));
+    const context = this.context;
+    if (context) {
+      await Promise.all(files.map(([url, file]) => this.decodeThemeFile(url, file, context)));
+    }
+    return files.filter(([, file]) => file.failed).map(([url]) => url);
+  }
+
+  /** Baixa os arquivos de tema que ainda não foram baixados. Só com o áudio ligado. */
+  private fetchThemeFiles(): void {
+    if (!this.enabledFlag || this.disposed) return;
+    for (const [url, file] of this.themeFiles) {
+      if (file.data || file.buffer || file.failed) continue;
+      file.data = this.env.fetch(url).then(
+        (bytes) => {
+          if (this.themeFiles.get(url) !== file) return undefined;
+          file.bytes = bytes;
+          // Já há contexto: decodifica agora; senão, no desbloqueio.
+          if (this.context) void this.decodeThemeFile(url, file, this.context);
+          return bytes;
+        },
+        (error: unknown) => {
+          if (this.themeFiles.get(url) === file) this.themeFailed(url, file, 'baixado', error);
+          return undefined;
+        },
+      );
+    }
+  }
+
+  /** Decodifica um arquivo de tema, uma vez. Nunca rejeita: uma falha vira aviso. */
+  private decodeThemeFile(url: string, file: ThemeFile, context: AudioContextLike): Promise<void> {
+    if (file.buffer || file.failed) return Promise.resolve();
+    file.decoding ??= (async () => {
+      const bytes = file.bytes ?? (await file.data);
+      if (!bytes || this.disposed || this.themeFiles.get(url) !== file) return;
+      try {
+        // `decodeAudioData` consome o ArrayBuffer: decodifica uma cópia.
+        const buffer = await context.decodeAudioData(bytes.slice(0));
+        if (buffer.duration > MAX_SOUND_SECONDS && !this.warnedUrls.has(url)) {
+          this.warnedUrls.add(url);
+          console.warn(
+            `[3dados] O som "${url}" do tema dura ${buffer.duration.toFixed(1)} s; só os primeiros ${MAX_SOUND_SECONDS} s tocam.`,
+          );
+        }
+        file.buffer = buffer;
+        file.bytes = undefined;
+      } catch (error) {
+        this.themeFailed(url, file, 'decodificado', error);
+      }
+    })();
+    return file.decoding;
+  }
+
+  private themeFailed(url: string, file: ThemeFile, what: string, error: unknown): void {
+    file.failed = true;
+    file.bytes = undefined;
+    if (this.warnedUrls.has(url)) return;
+    this.warnedUrls.add(url);
+    console.warn(
+      `[3dados] O som "${url}" do tema não pôde ser ${what}; usando o som do perfil base.`,
+      error,
+    );
   }
 
   play(name: string, options: PlayOptions = {}): boolean {
@@ -447,8 +594,7 @@ export class DiceAudio implements DiceAudioControls {
     }
     if (!this.running) return false;
     return this.whenBankReady(() => {
-      const buffer =
-        custom?.buffer ?? (builtin ? this.buffers.get(bankKey(name as SampleGroup, 0)) : undefined);
+      const buffer = custom?.buffer ?? (builtin ? this.buffers.get(bankKey(name, 0)) : undefined);
       const context = this.context;
       if (!buffer || !context) {
         this.counters.skipped++;
@@ -482,7 +628,7 @@ export class DiceAudio implements DiceAudioControls {
     const sound = impactSound(profile, this.surfaceValue, intensity, against, this.rng);
     if (sound.gain <= 0) return false;
     return this.whenBankReady(() => {
-      const buffer = this.buffers.get(bankKey(sound.group, sound.variant));
+      const buffer = this.bufferFor(sound.group, sound.variant);
       const context = this.context;
       if (!buffer || !context) {
         this.counters.skipped++;
@@ -560,6 +706,8 @@ export class DiceAudio implements DiceAudioControls {
     this.context = undefined;
     this.master = undefined;
     this.buffers.clear();
+    this.themeFiles.clear();
+    this.themeRefs.clear();
   }
 
   /** Ligado e ainda sem contexto: baixa os arquivos e espera um gesto. */
@@ -567,8 +715,8 @@ export class DiceAudio implements DiceAudioControls {
     if (this.baseUrl && !this.prefetched && !this.context) {
       const base = this.baseUrl;
       this.prefetched = new Map();
-      for (const group of SAMPLE_GROUPS) {
-        for (let variant = 0; variant < SAMPLE_GROUP_SIZES[group]; variant++) {
+      for (const group of BUILTIN_SAMPLE_GROUPS) {
+        for (let variant = 0; variant < BUILTIN_SAMPLE_GROUP_SIZES[group]; variant++) {
           this.prefetched.set(
             bankKey(group, variant),
             this.env.fetch(base + sampleFileName(group, variant)).catch(() => undefined),
@@ -605,8 +753,19 @@ export class DiceAudio implements DiceAudioControls {
 
   /** Decodifica as amostras baixadas; o que faltar é sintetizado. */
   private async loadBank(context: AudioContextLike): Promise<void> {
-    const entries = SAMPLE_GROUPS.flatMap((group) =>
-      Array.from({ length: SAMPLE_GROUP_SIZES[group] }, (_, variant) => ({ group, variant })),
+    // Sons de tema: os já baixados são decodificados junto com o banco, e a
+    // rolagem que libera o áudio já os ouve; os que ainda baixam entram quando
+    // chegarem (até lá, toca a reserva do perfil base).
+    const themeDecodes: Promise<void>[] = [];
+    for (const [url, file] of this.themeFiles) {
+      const decoding = this.decodeThemeFile(url, file, context);
+      if (file.bytes) themeDecodes.push(decoding);
+    }
+    const entries = BUILTIN_SAMPLE_GROUPS.flatMap((group) =>
+      Array.from({ length: BUILTIN_SAMPLE_GROUP_SIZES[group] }, (_, variant) => ({
+        group,
+        variant,
+      })),
     );
     // Decodifica tudo em paralelo: é o que separa o primeiro clique do primeiro som.
     const loaded = await Promise.all(
@@ -638,6 +797,7 @@ export class DiceAudio implements DiceAudioControls {
         `[3dados] ${synthesized} som(ns) não carregaram de "${this.baseUrl}"; usando síntese no lugar.`,
       );
     }
+    await Promise.all(themeDecodes);
     for (const [name, entry] of this.custom) await this.decodeCustom(name, entry, context);
   }
 
@@ -677,7 +837,9 @@ export class DiceAudio implements DiceAudioControls {
     const now = context.currentTime;
     this.voices = this.voices.filter((voice) => voice.end > now);
 
-    const end = when + buffer.duration / rate;
+    // Um som longo demais toca só até o limite.
+    const playable = Math.min(buffer.duration, MAX_SOUND_SECONDS);
+    const end = when + playable / rate;
     const instants = [
       when,
       ...this.voices
@@ -708,7 +870,13 @@ export class DiceAudio implements DiceAudioControls {
     gain.gain.value = level;
     source.connect(gain);
     gain.connect(master);
-    source.start(when);
+    if (playable < buffer.duration) {
+      source.start(when, 0, playable);
+      gain.gain.setValueAtTime(level, Math.max(when, end - LIMIT_FADE));
+      gain.gain.linearRampToValueAtTime(0, end);
+    } else {
+      source.start(when);
+    }
     const voice: Voice = { source, gain, start: when, end, level };
     source.onended = () => {
       source.disconnect();
